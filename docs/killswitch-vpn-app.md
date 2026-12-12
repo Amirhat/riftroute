@@ -99,24 +99,40 @@ them by their local port:
   which gives the PID of each UDP and TCP socket; checked on the owner's
   Mac: `*.63245` maps to the WireGuard extension's PID);
 - it keeps the local ports whose PID's executable belongs to the chosen app;
-- it tags their packets in pf, so the block rules skip them.
+- it leaves those ports out of the block rules' **source** ports, so pf
+  doesn't block them.
 
 ### The pf rules (block-only stays)
 
+macOS pf has no `match` or `tag` (it predates them: `match` was a syntax
+error on the owner's Mac). So the carve-out goes in the block rule itself,
+the way the destination already leaves out the standard VPN ports:
+
 ```
-match out on { en0 } proto udp from any port { 63245 } user { 499 >< 65534 65534 >< 2147483646 } tag RR_KS_APP
-block return out on { en0 } proto udp to ! <rr_ks_allow> port { … } user { … } ! tagged RR_KS_APP
+block return out on { en0 } proto udp from any port { 0:63244 63246:65535 } to ! <rr_ks_allow> port { … } user { … }
 ```
 
-- **A `match` rule neither passes nor blocks.** The anchor keeps its
-  promise: it never lets through anything another firewall blocked.
-- The port list is rendered into the anchor. On a change, the anchor is
-  reloaded (`pfctl -a riftroute_ks -f -`): an anchor-only load that
-  doesn't touch pf.conf or other anchors. Ports change at the VPN's
-  reconnects, not per packet.
-- **To verify on real pf before building:** that `tag` from a `match` in
-  the same anchor is seen by the block rules (pf docs say so), and that
-  reloading the anchor keeps established states.
+- **Still block-only.** The anchor keeps its promise: it never lets through
+  anything another firewall blocked.
+- **pf expands the port lists into rules:** (app ports + 1) source ranges ×
+  the destination ranges (5 for UDP, 2 for TCP). One app port is 14 rules;
+  ten are about 80. Fine for pf.
+- **On a change, the anchor is reloaded** (`pfctl -a riftroute_ks -f -`):
+  an anchor-only load that doesn't touch pf.conf or other anchors.
+  - UDP ports change at the VPN's reconnects.
+  - TCP ports change with every connection the app opens (Windscribe's API
+    calls), so a change is applied at most once a second.
+
+**Proved on the owner's Mac, 2026-12-12** (`scripts/live-pf-tag-test.sh`,
+WireGuard.app connected, a test anchor under `com.apple/`), 7/0:
+- without the carve-out, 382 of WireGuard's packets were blocked (the
+  control);
+- with port 63245 carved out:
+  - no UDP was blocked, and the user's apps reached the internet through
+    WireGuard;
+  - the user's traffic sent straight out `en0` was still blocked, and
+    counted;
+- after reloading the anchor, WireGuard kept going.
 
 ### Which processes are "the app"
 
