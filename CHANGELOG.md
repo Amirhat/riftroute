@@ -6,6 +6,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.10.1] — 2026-12-12
+
+### Added
+- **Type in an L2TP/IPsec or IKEv2 connection** in the app, without a
+  file. Beside "Choose a file…" on the Tunnels page:
+  - **L2TP/IPsec:** the server and the IPsec pre-shared key (or no IPsec).
+  - **IKEv2:** the server, its identity, and the login: a username and
+    password, or a pre-shared key.
+  The app writes the same file or profile you'd otherwise choose, and the
+  daemon checks it the same way. A certificate login, a private CA, or
+  IKEv2 encryption other than the defaults (AES-256, SHA2-256, MODP-2048)
+  still takes the server's own file.
+
 ## [0.10.0] — 2026-11-24
 
 L2TP/IPsec tunnels, next to your main VPN or carrying all traffic.
