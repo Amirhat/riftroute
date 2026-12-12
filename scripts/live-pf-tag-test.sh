@@ -1,8 +1,9 @@
 #!/bin/bash
-# Phase 1's premise (docs/killswitch-vpn-app.md), on real pf: a `match ...
-# tag` rule on the VPN app's own source port lets its packets past the kill
-# switch's user-scoped block rules, while everything else of the user's that
-# leaves the physical interface is still blocked. With WireGuard.app
+# Phase 1's premise (docs/killswitch-vpn-app.md), on real pf: block rules
+# whose SOURCE port leaves out the VPN app's own port let its packets out,
+# while everything else of the user's that leaves the physical interface is
+# still blocked. (macOS pf has no `match`/tag, so the carve-out is in the
+# block rule itself, like the destination's VPN ports: still block-only.) With WireGuard.app
 # connected:
 #
 #   sudo bash scripts/live-pf-tag-test.sh
@@ -29,10 +30,11 @@ PASS=0; FAIL=0
 ck() { if [[ "$2" == "$3" ]]; then echo "  PASS: $1"; PASS=$((PASS+1)); else echo "  FAIL: $1 (got $2, want $3)"; FAIL=$((FAIL+1)); fi; }
 tcp4() { curl -s -o /dev/null -m 5 "$@" https://1.1.1.1 && echo ok || echo blocked; }
 as_user() { sudo -u "$SUDO_USER" curl -s -o /dev/null -m 5 "$@" https://1.1.1.1 && echo ok || echo blocked; }
-# Packets counted by the test anchor's rules, one number per rule, in order.
-counters() { pfctl -a "$A" -v -s rules 2>/dev/null | awk '/Packets:/{for(i=1;i<=NF;i++) if($i=="Packets:") printf "%s ", $(i+1)} END{print ""}'; }
+# Packets the test anchor blocked, UDP and TCP (pf expands port lists into
+# several rules, so sum them).
+blocked() { pfctl -a "$A" -v -s rules 2>/dev/null | awk '/proto udp/{p="u"} /proto tcp/{p="t"} /Packets:/{for(i=1;i<=NF;i++) if($i=="Packets:") {if(p=="u") u+=$(i+1); else t+=$(i+1)}} END{print u+0, t+0}'; }
 
-echo "==== pf: does match/tag let the VPN app's own packets through? ===="
+echo "==== pf: does a source-port carve-out let the VPN app's own packets through? ===="
 echo "-- 0. preflight"
 pfctl -sr 2>/dev/null | grep -q 'anchor "com.apple/\*"' || { echo "  pf.conf doesn't evaluate com.apple/* here; can't test this way"; exit 1; }
 PHYS=$(netstat -rn -f inet | awk '$1=="default" && $NF ~ /^en[0-9]+$/ {print $NF; exit}')
@@ -53,40 +55,41 @@ ALLOW='table <rr_ks_test_allow> persist { 10.0.0.0/8 172.16.0.0/12 192.168.0.0/1
 # The kill switch's own carve-out: every port but the standard VPN ones.
 UDPP='0:499 501:1193 1195:4499 4501:51819 51821:65535'
 TCPP='0:1193 1195:65535'
+# $1: the source ports to block from ("any", or every port but the app's).
 blocks() {
-  echo "block return out on $PHYS proto udp to ! <rr_ks_test_allow> port { $UDPP } $USERS $1"
-  echo "block return out on $PHYS proto tcp to ! <rr_ks_test_allow> port { $TCPP } $USERS $1"
+  echo "block return out on $PHYS proto udp from any port { $1 } to ! <rr_ks_test_allow> port { $UDPP } $USERS"
+  echo "block return out on $PHYS proto tcp from any port { $1 } to ! <rr_ks_test_allow> port { $TCPP } $USERS"
 }
+ALLSRC='0:65535'
+APPSRC="0:$((PORT-1)) $((PORT+1)):65535"
+# Traffic through WireGuard for a few seconds: its own packets go out en0.
+traffic() { for _ in 1 2 3; do as_user >/dev/null; done; }
 
-echo "-- A. today's rules (no tag): the control, WireGuard should be cut"
-{ echo "$ALLOW"; blocks ""; } | pfctl -a "$A" -f - 2>&1 | grep -v "^$" | sed 's/^/  pfctl: /'
-sleep 5
-C=($(counters)); echo "  blocked packets: udp=${C[0]:-?} tcp=${C[1]:-?}"
-[[ ${C[0]:-0} -gt 0 ]] && ck "control: WireGuard's packets are blocked without the tag" yes yes || ck "control: WireGuard's packets are blocked without the tag" no yes
+echo "-- A. today's rules (no carve-out): the control, WireGuard should be cut"
+{ echo "$ALLOW"; blocks "$ALLSRC"; } | pfctl -a "$A" -f - 2>&1 | grep -Ev "^$|-f option|main ruleset|pf.conf for|ALTQ" | sed 's/^/  pfctl: /'
+traffic
+read -r BU BT < <(blocked); echo "  blocked packets: udp=$BU tcp=$BT"
+ck "control: WireGuard's packets are blocked without the carve-out" "$([[ $BU -gt 0 ]] && echo yes || echo no)" yes
 pfctl -a "$A" -F rules >/dev/null 2>&1
 echo "  (rules flushed; waiting 5 s for WireGuard to recover)"; sleep 5
 
-echo "-- B. with the match/tag rule on WireGuard's port"
-{ echo "$ALLOW"
-  echo "match out on $PHYS proto udp from any port $PORT $USERS tag RR_KS_APP"
-  blocks "! tagged RR_KS_APP"; } | pfctl -a "$A" -f - 2>&1 | grep -v "^$" | sed 's/^/  pfctl: /'
-pfctl -a "$A" -s rules 2>/dev/null | sed 's/^/  rule: /'
-sleep 8
+echo "-- B. block from every source port but WireGuard's ($PORT)"
+{ echo "$ALLOW"; blocks "$APPSRC"; } | pfctl -a "$A" -f - 2>&1 | grep -Ev "^$|-f option|main ruleset|pf.conf for|ALTQ" | sed 's/^/  pfctl: /'
+echo "  $(pfctl -a "$A" -s rules 2>/dev/null | wc -l | tr -d ' ') rules loaded"
+traffic
 U=$(as_user); D=$(as_user --interface "$PHYS")
-C=($(counters)); echo "  packets: match=${C[0]:-?} block-udp=${C[1]:-?} block-tcp=${C[2]:-?}"
-ck "the match rule saw WireGuard's packets" "$([[ ${C[0]:-0} -gt 0 ]] && echo yes || echo no)" yes
-ck "no UDP blocked: WireGuard got through" "${C[1]:-x}" 0
+read -r BU BT < <(blocked)
+echo "  blocked: udp=$BU tcp=$BT"
+ck "no UDP blocked: WireGuard got through" "$BU" 0
 ck "your apps reach the internet through WireGuard" "$U" ok
 ck "your apps sent straight out $PHYS are still blocked" "$D" blocked
-ck "and that was counted by the TCP block" "$([[ ${C[2]:-0} -gt 0 ]] && echo yes || echo no)" yes
+ck "and that was counted by the TCP block" "$([[ $BT -gt 0 ]] && echo yes || echo no)" yes
 
 echo "-- C. reload the anchor with the same rules: WireGuard keeps going"
-{ echo "$ALLOW"
-  echo "match out on $PHYS proto udp from any port $PORT $USERS tag RR_KS_APP"
-  blocks "! tagged RR_KS_APP"; } | pfctl -a "$A" -f - >/dev/null 2>&1
-sleep 5
-C=($(counters))
-ck "no UDP blocked after a reload" "${C[1]:-x}" 0
+{ echo "$ALLOW"; blocks "$APPSRC"; } | pfctl -a "$A" -f - >/dev/null 2>&1
+traffic
+read -r BU _ < <(blocked)
+ck "no UDP blocked after a reload" "$BU" 0
 ck "your apps still reach the internet" "$(as_user)" ok
 
 echo
