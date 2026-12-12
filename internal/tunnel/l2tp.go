@@ -609,9 +609,10 @@ func dialL2TP(ctx context.Context, server netip.AddrPort, sa *ipsec.SA) (net.Con
 					return
 				}
 				// ESP required by the socket's own policy, before its first
-				// packet: whatever becomes of charon and its trap policies, the
-				// kernel never sends this socket's packets in the clear.
-				if perr := requireESP(fd, sa.ReqID); perr != nil {
+				// packet (Linux only): whatever becomes of charon and its trap
+				// policies, the kernel never sends this socket's packets in the
+				// clear.
+				if perr := requireESP(fd, sa.ReqID, server.Addr().Is6()); perr != nil {
 					serr = fmt.Errorf("couldn't require IPsec on the L2TP socket: %w", perr)
 				}
 			})
@@ -621,7 +622,11 @@ func dialL2TP(ctx context.Context, server netip.AddrPort, sa *ipsec.SA) (net.Con
 			return serr
 		},
 	}
-	return d.DialContext(ctx, "udp", server.String())
+	c, err := d.DialContext(ctx, "udp", server.String())
+	if err != nil || sa == nil {
+		return c, err
+	}
+	return noWait(c)
 }
 
 // l2tpProc is a session's Process: no program of its own (L2TP is in the

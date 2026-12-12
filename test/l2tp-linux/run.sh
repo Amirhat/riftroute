@@ -300,6 +300,16 @@ if wait_state office connected 60; then
   for _ in $(seq 1 30); do cx ping -c 1 -W 2 10.88.0.1 >/dev/null 2>&1 && { back=1; break; }; sleep 1; done
 fi
 [ "$back" = 1 ] && pass "and it connected again, through a new charon" || fail "not back after charon was killed: $(rr tunnel list)"
+# The server silent and its SA cut (a server gone, an outage, a laptop
+# waking): with the socket's policy and no SA, a send gets EAGAIN. It must
+# not park the session (round b's H1): its timers end it and it tries again,
+# instead of staying "connected" and refusing to stop.
+sx sh -c 'pkill -STOP pppd; pkill -STOP xl2tpd'
+sx swanctl --terminate --ike l2tp >/dev/null 2>&1 || true
+cx ping -c 1 -W 1 10.88.0.1 >/dev/null 2>&1 || true
+ended=0; for _ in $(seq 1 150); do [ "$(state office)" != connected ] && { ended=1; break; }; sleep 1; done
+[ "$ended" = 1 ] && pass "a silent server, its SA cut: the session ended ($(state office))" || fail "still connected 150 s after the server went silent"
+sx sh -c 'pkill -CONT xl2tpd; pkill -CONT pppd'
 rr tunnel down office >"$WORK/down.out" 2>&1 || fail "disconnect: $(cat "$WORK/down.out")"
 left=x; for _ in $(seq 1 20); do left=$(cx sh -c 'ip xfrm policy; ip xfrm state'); [ -z "$left" ] && break; sleep 0.5; done
 [ -z "$left" ] && pass "disconnected: no policies or SAs left" || fail "left: $left"
