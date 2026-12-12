@@ -1,7 +1,7 @@
 # Kill switch for a chosen VPN app — design
 
-Status: design, not built. Phase 0 (a measurement) decides whether the
-rest is needed for each VPN.
+Status: design, not built. Phase 0 found WireGuard.app cut by today's
+kill switch, so Phase 1 is needed.
 
 ## What the owner asked for
 
@@ -69,6 +69,15 @@ A script, `scripts/live-killswitch-vpn-test.sh`, run once per VPN:
    with the kill switch on?
 4. While it's down, does `curl` from the user's account fail at once
    ("no route" or "refused")? That's the hold.
+
+Results:
+- **WireGuard.app, 2026-12-12: cut.** `on=refused`: the safety net turned
+  the kill switch off at once (its packets, from `amir` on UDP port 63245
+  to port 7177, were blocked within 2 s). Connectivity was fine before and
+  after. So pf does see the extension's socket owner, not `UID_MAX`.
+- **NymVPN:** not run yet. All its sockets are root's (`nym-vpnd`), so
+  probably not cut.
+- **Windscribe (WireGuard mode):** not run yet. The README says cut.
 
 The outcome per VPN:
 - **Not cut** (packets owned by root or `UID_MAX`): it works today. The
