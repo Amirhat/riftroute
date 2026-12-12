@@ -6,6 +6,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- **Linux: an L2TP/IPsec tunnel could freeze as "connected" and refuse to
+  disconnect** after its IPsec SA went away while the server was silent (a
+  laptop waking from sleep, an outage, a server restart). With the socket's
+  own ESP policy and no SA, the kernel answers a send with "try again", and
+  the session waited for an answer that never came. Such a send is now a
+  lost packet, as before 0.10.0: L2TP retransmits, its timers end a dead
+  session, and the tunnel reconnects. The Linux e2e checks it.
+- **Linux: an L2TP/IPsec server reached over IPv6** couldn't connect since
+  0.10.0 (the socket's ESP policy was IPv4-only).
+
 ## [0.10.1] — 2026-12-12
 
 ### Added
