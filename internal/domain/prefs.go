@@ -40,6 +40,9 @@ func (l TelemetryLevel) Valid() bool {
 // SettingKillSwitchNotice is the settings key holding State.KillSwitchNotice.
 const SettingKillSwitchNotice = "kill_switch_notice"
 
+// SettingKillSwitchApp is the settings key holding State.KillSwitchApp.
+const SettingKillSwitchApp = "kill_switch_app"
+
 // Preferences are the user's choices about what RiftRoute does over the
 // network on its own. Each is one switch away from off.
 type Preferences struct {

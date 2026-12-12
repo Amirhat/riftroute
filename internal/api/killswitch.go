@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/netip"
+	"runtime"
 	"time"
 
 	"github.com/Amirhat/riftroute/internal/domain"
@@ -31,7 +32,55 @@ func (s *Server) killSwitchConfig(ctx context.Context) killswitch.Config {
 	if s.store != nil {
 		owned, _ = s.store.ListOwned()
 	}
-	return killswitch.Derive(ifaces, gw, uplinks, owned)
+	cfg := killswitch.Derive(ifaces, gw, uplinks, owned)
+	// The chosen VPN app's own sockets get out (macOS: its pf rules carve
+	// them out; Linux has no catalog yet, so nothing is chosen there).
+	if s.store != nil {
+		key, _, _ := s.store.GetSetting(domain.SettingKillSwitchApp)
+		if app, ok := killswitch.AppByKey(key); ok && runtime.GOOS == "darwin" {
+			udp, tcp, err := killswitch.AppPorts(ctx, app)
+			if err != nil {
+				s.log.Warn("kill switch: couldn't list the VPN app's sockets", "app", app.Name, "err", err)
+			}
+			cfg.AppUDP, cfg.AppTCP = udp, tcp
+		}
+	}
+	return cfg
+}
+
+// handleKillSwitchApp chooses the VPN app whose own connection the kill
+// switch lets out ("" = none), and applies it at once if the kill switch is on.
+func (s *Server) handleKillSwitchApp(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		App string `json:"app"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if _, ok := killswitch.AppByKey(req.App); req.App != "" && !ok {
+		writeErr(w, http.StatusBadRequest, errors.New("unknown VPN app: "+req.App))
+		return
+	}
+	if s.store == nil {
+		writeErr(w, http.StatusNotImplemented, errors.New("no settings store"))
+		return
+	}
+	s.ksMu.Lock()
+	err := s.store.SetSetting(domain.SettingKillSwitchApp, req.App)
+	if err == nil && s.ksWant && s.killSwitch != nil {
+		cfg := s.killSwitchConfig(r.Context())
+		if err = s.killSwitch.Enable(r.Context(), cfg); err == nil {
+			s.ksLast, s.ksBlocked, s.ksStrikes = cfg, 0, 0
+		}
+	}
+	s.ksMu.Unlock()
+	s.BroadcastState(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"kill_switch_app": req.App})
 }
 
 // killSwitchKey persists the user's on/off choice: rules don't survive a

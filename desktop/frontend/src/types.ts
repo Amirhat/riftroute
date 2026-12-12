@@ -126,6 +126,10 @@ export interface State {
   // Why the daemon turned the kill switch off by itself (it was cutting the
   // VPN's own connection); cleared by the next explicit on/off.
   kill_switch_notice?: string
+  // The VPN app whose own connection the kill switch lets out (its key), and
+  // the ones installed here that it can (macOS).
+  kill_switch_app?: string
+  kill_switch_apps?: { key: string; name: string }[]
   // Absent from daemons that predate update/telemetry preferences.
   preferences?: Preferences
   // The daemon's updater (absent from daemons without one).

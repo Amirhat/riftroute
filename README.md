@@ -637,7 +637,10 @@ WireGuard mode does — seen on a real Mac), which the kill switch would cut. It
 never does: it watches its own counters, and if it blocks anything while a tunnel
 is up (apps route through the tunnel, so that's the VPN's own traffic) it refuses
 to turn on, or turns itself off, and says why — use that VPN app's own kill switch
-instead; PPPoE/mobile uplinks named
+instead, or name your VPN app (Settings → Kill switch → "Your VPN app", or
+`riftroute killswitch app <wireguard|windscribe|nymvpn|openvpn-connect>`;
+macOS): its own sockets then get out, to any server, and the rest stays held
+([docs/killswitch-vpn-app.md](docs/killswitch-vpn-app.md)); PPPoE/mobile uplinks named
 `ppp*` are treated as tunnels and not guarded; and turning it on reloads
 `/etc/pf.conf` when the loaded ruleset lacks its hook, which drops rules other
 tools inserted at runtime (some VPN clients' own kill switches may need toggling

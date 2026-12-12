@@ -1,7 +1,15 @@
 # Kill switch for a chosen VPN app — design
 
-Status: design, not built. Phase 0 found WireGuard.app cut by today's
-kill switch, so Phase 1 is needed.
+Status: Phase 1 and 2 built for macOS (the catalog, the source-port
+carve-out, `riftroute killswitch app`, Settings' "Your VPN app" and its
+status line); waiting for the live test. Phase 0 found WireGuard.app cut by
+today's kill switch.
+
+As built, where it differs from below:
+- **The sync stays at 3 s**, not 1 s: the existing loop, so a reconnect's
+  first packets can be blocked for up to 3 s.
+- **"Other…" (any `.app`) isn't built**; only the catalog.
+- **No notification when holding starts:** Settings says it.
 
 ## What the owner asked for
 

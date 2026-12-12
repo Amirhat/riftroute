@@ -161,6 +161,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /panic", s.requireWrite(s.handlePanic))
 	s.mux.HandleFunc("POST /config", s.requireWrite(s.handleConfig))
 	s.mux.HandleFunc("POST /killswitch", s.requireWrite(s.handleKillSwitch))
+	s.mux.HandleFunc("POST /killswitch/app", s.requireWrite(s.handleKillSwitchApp))
 	s.mux.HandleFunc("POST /lists/refresh", s.requireWrite(s.handleListRefreshAll))
 	s.mux.HandleFunc("POST /lists/{name}/refresh", s.requireWrite(s.handleListRefresh))
 	s.mux.HandleFunc("POST /profiles/{name}/enable", s.requireWrite(s.handleProfileToggle(true)))

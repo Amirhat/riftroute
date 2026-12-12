@@ -120,6 +120,8 @@ export function SetAutoApply(arg1:boolean):Promise<boolean>;
 
 export function SetKillSwitch(arg1:boolean):Promise<boolean>;
 
+export function SetKillSwitchApp(arg1:string):Promise<void>;
+
 export function SetPreferences(arg1:domain.PreferencesPatch):Promise<domain.Preferences>;
 
 export function SetProfileEnabled(arg1:string,arg2:boolean):Promise<safety.Result>;

@@ -7,13 +7,20 @@
 #   sudo bash scripts/live-killswitch-vpn-test.sh windscribe-wg
 #   sudo bash scripts/live-killswitch-vpn-test.sh nym
 #
+# With a second argument, the kill switch first lets that VPN app's own
+# connection out (`riftroute killswitch app <key>`; Phase 1), and the choice
+# is cleared again on the way out:
+#
+#   sudo bash scripts/live-killswitch-vpn-test.sh wireguard wireguard
+#
 # It drives the INSTALLED daemon through ./bin/riftroute (make build first),
 # asks you to disconnect and reconnect the VPN in its own app, and always
 # turns the kill switch off again on the way out. It changes nothing else.
 # Paste the RESULT block at the end back; it holds no addresses.
 set -u
 
-LABEL=${1:?usage: sudo bash $0 <vpn-label>, e.g. wireguard}
+LABEL=${1:?usage: sudo bash $0 <vpn-label> [app-key], e.g. wireguard wireguard}
+APP=${2:-}
 [[ $(id -u) -eq 0 ]] || { echo "run with sudo: sudo bash $0 $LABEL"; exit 1; }
 [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != "root" ]] || { echo "run via sudo from your normal account (SUDO_USER is needed)"; exit 1; }
 cd "$(dirname "$0")/.." || exit 1
@@ -51,7 +58,11 @@ echo "==== kill switch vs. $LABEL (today's rules; fully reversible) ===="
 echo "-- 0. preflight"
 rr version 2>&1 | sed 's/^/  /'
 [[ "$(ks)" == *off* ]] || { echo "  turn the kill switch off first: ./bin/riftroute killswitch off"; exit 1; }
-trap 'rr killswitch off >/dev/null 2>&1; echo "  (kill switch turned off)"' EXIT
+trap 'rr killswitch off >/dev/null 2>&1; [[ -n "$APP" ]] && rr killswitch app none >/dev/null 2>&1; echo "  (kill switch turned off)"' EXIT
+if [[ -n "$APP" ]]; then
+  rr killswitch app "$APP" 2>&1 | sed 's/^/  > /'
+  [[ ${PIPESTATUS[0]} -eq 0 ]] || { echo "  this daemon can't let a VPN app out: install this build's daemon first"; exit 1; }
+fi
 trap 'echo "  interrupted"; exit 130' INT TERM
 V0=$(via)
 is_tunnel "$V0" || { echo "  1.1.1.1 goes via ${V0:-nothing}, not a VPN: connect $LABEL first"; exit 1; }
@@ -120,5 +131,5 @@ U4=$(as_user); echo "  your apps: $U4"
 
 echo
 echo "==== RESULT $LABEL ===="
-echo "on=$ON hold=$HOLD reconnect=$BACK stayed_on=$STAYED"
+echo "app=${APP:-none} on=$ON hold=$HOLD reconnect=$BACK stayed_on=$STAYED"
 echo "sockets at start:"; echo "${SOCKS:-  (none found)}"
