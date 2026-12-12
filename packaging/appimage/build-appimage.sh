@@ -19,6 +19,8 @@ mkdir -p "$OUT"
 
 APPDIR="${WORK}/RiftRoute.AppDir"
 install -D -m 0755 "$BIN" "${APPDIR}/usr/bin/RiftRoute"
+# linuxdeploy's continuous build no longer adds AppRun on its own.
+ln -s usr/bin/RiftRoute "${APPDIR}/AppRun"
 
 cat > "${APPDIR}/riftroute.desktop" <<EOF
 [Desktop Entry]
