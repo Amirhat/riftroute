@@ -27,6 +27,7 @@ vi.mock('../lib/api', () => ({
       notice_seen: true,
     }),
     telemetryNoticeSeen: vi.fn().mockResolvedValue(undefined),
+    setKillSwitchApp: vi.fn().mockResolvedValue(undefined),
   },
 }))
 vi.mock('../lib/useDaemon', () => ({ useDaemon: () => ({ info: null }) }))
@@ -35,6 +36,7 @@ const mockApi = api as unknown as {
   setPreferences: ReturnType<typeof vi.fn>
   installUpdate: ReturnType<typeof vi.fn>
   rollbackUpdate: ReturnType<typeof vi.fn>
+  setKillSwitchApp: ReturnType<typeof vi.fn>
 }
 
 const base = {
@@ -176,5 +178,33 @@ describe('Settings — updates & telemetry preferences', () => {
     }
     await renderSettings()
     expect(screen.getByText(/0.2.7 is verified and ready/)).toBeInTheDocument()
+  })
+})
+
+describe('Settings — the kill switch and your VPN app', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('lets you pick an installed VPN app, and says traffic is held while no VPN is up', async () => {
+    current = {
+      ...base,
+      kill_switch: true,
+      vpn: { active: false, interfaces: [] },
+      kill_switch_apps: [{ key: 'wireguard', name: 'WireGuard' }],
+      kill_switch_app: 'wireguard',
+    }
+    await renderSettings()
+    const picker = screen.getByLabelText('Your VPN app') as HTMLSelectElement
+    expect(picker.value).toBe('wireguard')
+    expect(screen.getByText(/Holding your apps’ traffic|Holding your apps' traffic/)).toHaveTextContent(
+      'It resumes when WireGuard reconnects.',
+    )
+    fireEvent.change(picker, { target: { value: '' } })
+    await waitFor(() => expect(mockApi.setKillSwitchApp).toHaveBeenCalledWith(''))
+  })
+
+  it('shows no picker when no known VPN app is installed', async () => {
+    current = { ...base }
+    await renderSettings()
+    expect(screen.queryByLabelText('Your VPN app')).toBeNull()
   })
 })

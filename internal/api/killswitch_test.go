@@ -260,3 +260,31 @@ func TestKillSwitchHoldsWhenNoTunnelIsUp(t *testing.T) {
 		}
 	}
 }
+
+// Choosing the VPN app: only catalog keys, stored, re-applied at once while
+// the kill switch is on, and cleared by "".
+func TestKillSwitchApp(t *testing.T) {
+	ks := &killswitch.Fake{}
+	srv, ts, _ := newKillSwitchServer(t, ks)
+	resp, err := http.Post(ts.URL+"/killswitch/app", "application/json", bytes.NewReader([]byte(`{"app":"evil"}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("an unknown app: status %d, want 400", resp.StatusCode)
+	}
+	post(t, ts.URL+"/killswitch", `{"enabled":true}`)
+	before := ks.Enables
+	post(t, ts.URL+"/killswitch/app", `{"app":"wireguard"}`)
+	if v, _, _ := srv.store.GetSetting(domain.SettingKillSwitchApp); v != "wireguard" {
+		t.Fatalf("stored %q, want wireguard", v)
+	}
+	if ks.Enables != before+1 {
+		t.Fatalf("choosing an app with the kill switch on must re-apply it (enables %d → %d)", before, ks.Enables)
+	}
+	post(t, ts.URL+"/killswitch/app", `{"app":""}`)
+	if v, _, _ := srv.store.GetSetting(domain.SettingKillSwitchApp); v != "" {
+		t.Fatalf("cleared to %q", v)
+	}
+}

@@ -42,6 +42,7 @@ import (
 	"os/exec"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -64,6 +65,11 @@ type Config struct {
 	// (exclude-mode profiles): the user asked for them to go direct, so they
 	// are not leaks and must not be blocked.
 	Bypass []string
+	// AppUDP / AppTCP are the local ports of the chosen VPN app's sockets
+	// (State's kill_switch_app): left out of the block's source ports, so
+	// its own connection gets out whatever server it picks (macOS only).
+	AppUDP []int
+	AppTCP []int
 }
 
 // Empty reports a config with no interface to guard (nothing to enforce).
@@ -72,7 +78,8 @@ func (c Config) Empty() bool { return len(c.PhysIfaces) == 0 }
 // Equal reports whether two configs render the same rules (order-insensitive).
 func (c Config) Equal(o Config) bool {
 	return c.Gateway == o.Gateway && sameSet(c.PhysIfaces, o.PhysIfaces) &&
-		sameSet(c.LANSubnets, o.LANSubnets) && sameSet(c.Bypass, o.Bypass)
+		sameSet(c.LANSubnets, o.LANSubnets) && sameSet(c.Bypass, o.Bypass) &&
+		slices.Equal(c.AppUDP, o.AppUDP) && slices.Equal(c.AppTCP, o.AppTCP)
 }
 
 func sameSet(a, b []string) bool {
@@ -237,9 +244,20 @@ func PfRuleset(cfg Config) string {
 	b.WriteString("# RiftRoute kill switch: your apps reach the internet only through a VPN tunnel.\n")
 	fmt.Fprintf(&b, "table <rr_ks_allow> persist { %s }\n", strings.Join(allowList(cfg), " "))
 	on := strings.Join(cfg.PhysIfaces, " ")
-	fmt.Fprintf(&b, "block return out on { %s } proto udp to ! <rr_ks_allow> port { %s } %s\n", on, portsExcept(vpnUDPPorts), pfUsers)
-	fmt.Fprintf(&b, "block return out on { %s } proto tcp to ! <rr_ks_allow> port { %s } %s\n", on, portsExcept(vpnTCPPorts), pfUsers)
+	fmt.Fprintf(&b, "block return out on { %s } proto udp%s to ! <rr_ks_allow> port { %s } %s\n", on, fromPorts(cfg.AppUDP), portsExcept(vpnUDPPorts), pfUsers)
+	fmt.Fprintf(&b, "block return out on { %s } proto tcp%s to ! <rr_ks_allow> port { %s } %s\n", on, fromPorts(cfg.AppTCP), portsExcept(vpnTCPPorts), pfUsers)
 	return b.String()
+}
+
+// fromPorts leaves the chosen VPN app's local ports out of a block rule's
+// source (macOS pf has no match/tag, so the carve-out is in the block rule
+// itself, which stays block-only). Proved on real pf:
+// scripts/live-pf-tag-test.sh.
+func fromPorts(app []int) string {
+	if len(app) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" from any port { %s }", portsExcept(app))
 }
 
 // portsExcept renders pf port ranges covering 0–65535 minus the given ports.

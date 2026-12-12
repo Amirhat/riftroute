@@ -493,6 +493,14 @@ func (a *App) SetKillSwitch(enabled bool) (bool, error) {
 	return a.client.SetKillSwitch(ctx, enabled)
 }
 
+// SetKillSwitchApp chooses the VPN app whose own connection the kill switch
+// lets out ("" = none).
+func (a *App) SetKillSwitchApp(app string) error {
+	ctx, cancel := a.call()
+	defer cancel()
+	return a.client.SetKillSwitchApp(ctx, app)
+}
+
 // SetAutoApply toggles reconcile-on-network-change at runtime (persisted).
 func (a *App) SetAutoApply(enabled bool) (bool, error) {
 	ctx, cancel := a.call()

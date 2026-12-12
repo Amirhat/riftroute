@@ -105,6 +105,10 @@ type State struct {
 	// itself (it was cutting the VPN's own connection). Cleared on the next
 	// explicit on/off.
 	KillSwitchNotice string `json:"kill_switch_notice,omitempty"`
+	// KillSwitchApp is the VPN app whose own connection the kill switch lets
+	// out (its key, "" = none), and KillSwitchApps the ones installed here.
+	KillSwitchApp  string          `json:"kill_switch_app,omitempty"`
+	KillSwitchApps []KillSwitchApp `json:"kill_switch_apps,omitempty"`
 	// Preferences are the user's update/telemetry choices.
 	Preferences Preferences `json:"preferences"`
 	// Update is the updater's status (nil on daemons without one).
@@ -130,4 +134,10 @@ type TailscaleStatus struct {
 	// Networks are what it routes (its own ranges, the tailnet's subnets),
 	// left to it by RiftRoute's profiles and tunnels.
 	Networks []string `json:"networks"`
+}
+
+// KillSwitchApp is a VPN app the kill switch can let out (killswitch.Apps).
+type KillSwitchApp struct {
+	Key  string `json:"key"`
+	Name string `json:"name"`
 }

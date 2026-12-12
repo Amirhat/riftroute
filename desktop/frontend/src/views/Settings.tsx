@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
 import { stateKey, useStateQuery } from '../lib/queries'
-import { Card, CardHeader, Badge, Stat, Skeleton, CapBadge, Toggle } from '../components/ui'
+import { Card, CardHeader, Badge, Stat, Skeleton, CapBadge, Toggle, fieldCls } from '../components/ui'
 import { ConfirmModal } from '../components/ConfirmModal'
 import { KILL_SWITCH_SHORT, KillSwitchConfirmMessage } from '../components/KillSwitchCopy'
 import { SplitDNSEditor } from '../components/SplitDNSEditor'
@@ -49,6 +49,19 @@ export function Settings({ theme, onToggleTheme }: { theme: Theme; onToggleTheme
     }
   }
   const killOn = s?.kill_switch ?? false
+  async function setKillApp(app: string) {
+    setBusyToggle(true)
+    setKillErr(null)
+    try {
+      await api.setKillSwitchApp(app)
+    } catch (e) {
+      setKillErr(friendly(e, 'kill switch change failed'))
+    } finally {
+      setBusyToggle(false)
+      qc.invalidateQueries({ queryKey: stateKey })
+    }
+  }
+  const killApp = s?.kill_switch_apps?.find((a) => a.key === s.kill_switch_app)
 
   async function setAutoApply(enabled: boolean) {
     setBusyToggle(true)
@@ -115,6 +128,38 @@ export function Settings({ theme, onToggleTheme }: { theme: Theme; onToggleTheme
                 onClick={() => (killOn ? void setKill(false) : setConfirmKill(true))}
               />
             </div>
+            {!!s.kill_switch_apps?.length && (
+              <div className="flex items-center justify-between gap-4 px-4 py-3">
+                <div>
+                  <div className="text-sm text-default">Your VPN app</div>
+                  <div className="text-xs text-muted">
+                    Lets that app's own connection out, so the kill switch doesn't cut it. Turn the app's own firewall
+                    off: it blocks RiftRoute's routes and tunnels.
+                  </div>
+                </div>
+                <select
+                  value={s.kill_switch_app ?? ''}
+                  onChange={(e) => void setKillApp(e.target.value)}
+                  disabled={busyToggle}
+                  aria-label="Your VPN app"
+                  className={`w-44 ${fieldCls()}`}
+                >
+                  <option value="">None</option>
+                  {s.kill_switch_apps.map((a) => (
+                    <option key={a.key} value={a.key}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            {killOn && (
+              <p role="status" className="px-4 py-2 text-xs text-muted">
+                {s.vpn?.active
+                  ? `On: your apps get out only through the VPN${killApp ? `, and ${killApp.name} reaches its servers` : ''}.`
+                  : `Holding your apps' traffic: no VPN is connected. It resumes when ${killApp ? killApp.name : 'your VPN'} reconnects.`}
+              </p>
+            )}
             {killErr && <p className="px-4 py-2 text-xs text-danger">{killErr}</p>}
             {!killErr && s.kill_switch_notice && (
               <p role="status" className="px-4 py-2 text-xs text-warning">{s.kill_switch_notice}</p>

@@ -8,6 +8,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"github.com/Amirhat/riftroute/internal/killswitch"
 	"net/netip"
 	"os"
 	"slices"
@@ -1031,6 +1032,8 @@ func (s *Service) State(ctx context.Context) (domain.State, error) {
 		Preferences:       s.Preferences(),
 		Update:            s.updateSnapshot(),
 		KillSwitchNotice:  s.setting(domain.SettingKillSwitchNotice),
+		KillSwitchApp:     s.setting(domain.SettingKillSwitchApp),
+		KillSwitchApps:    killSwitchApps(),
 		TelemetryNotice:   s.telemetryNotice != nil && s.telemetryNotice(),
 		Tailscale:         tsStatus(ts, hasTS),
 		Tunnels:           tunnels,
@@ -1363,4 +1366,14 @@ func defaultFor(routes []domain.Route, fam domain.Family, defCIDR string, vpnByI
 		}
 	}
 	return domain.DefaultRoute{Family: fam, Present: false, Owner: domain.OwnerUnknown}
+}
+
+// killSwitchApps lists the VPN apps installed here that the kill switch can
+// let out.
+func killSwitchApps() []domain.KillSwitchApp {
+	var out []domain.KillSwitchApp
+	for _, a := range killswitch.InstalledApps() {
+		out = append(out, domain.KillSwitchApp{Key: a.Key, Name: a.Name})
+	}
+	return out
 }

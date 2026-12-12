@@ -836,6 +836,20 @@ export namespace domain {
 	        this.is_vpn = source["is_vpn"];
 	    }
 	}
+	export class KillSwitchApp {
+	    key: string;
+	    name: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new KillSwitchApp(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.name = source["name"];
+	    }
+	}
 	export class Leak {
 	    kind: string;
 	    severity: string;
@@ -1464,6 +1478,8 @@ export namespace domain {
 	    auto_apply: boolean;
 	    kill_switch: boolean;
 	    kill_switch_notice?: string;
+	    kill_switch_app?: string;
+	    kill_switch_apps?: KillSwitchApp[];
 	    preferences: Preferences;
 	    update?: UpdateStatus;
 	    tailscale?: TailscaleStatus;
@@ -1491,6 +1507,8 @@ export namespace domain {
 	        this.auto_apply = source["auto_apply"];
 	        this.kill_switch = source["kill_switch"];
 	        this.kill_switch_notice = source["kill_switch_notice"];
+	        this.kill_switch_app = source["kill_switch_app"];
+	        this.kill_switch_apps = this.convertValues(source["kill_switch_apps"], KillSwitchApp);
 	        this.preferences = this.convertValues(source["preferences"], Preferences);
 	        this.update = this.convertValues(source["update"], UpdateStatus);
 	        this.tailscale = this.convertValues(source["tailscale"], TailscaleStatus);

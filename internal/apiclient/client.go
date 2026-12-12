@@ -370,6 +370,12 @@ func (c *Client) SetKillSwitch(ctx context.Context, enabled bool) (bool, error) 
 	return body.KillSwitch, err
 }
 
+// SetKillSwitchApp chooses the VPN app whose own connection the kill switch
+// lets out ("" = none).
+func (c *Client) SetKillSwitchApp(ctx context.Context, app string) error {
+	return c.do(ctx, http.MethodPost, "/killswitch/app", map[string]string{"app": app}, nil)
+}
+
 // Panic flushes all managed routes and restores baseline.
 func (c *Client) Panic(ctx context.Context) error {
 	return c.do(ctx, http.MethodPost, "/panic", struct{}{}, nil)

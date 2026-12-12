@@ -6,6 +6,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- **Kill switch: name your VPN app (macOS).** A VPN app whose own
+  connection runs as your account, like WireGuard.app or Windscribe in
+  WireGuard mode, was cut by the kill switch, which then turned itself off.
+  Choose the app in Settings → Kill switch → "Your VPN app" (or `riftroute
+  killswitch app wireguard`):
+  - its own sockets get out, to whatever server it picks;
+  - everything else of yours stays held while it's down;
+  - RiftRoute's routes, profiles and tunnels keep working, which the app's
+    own firewall doesn't allow (turn that off).
+
+  The rules stay block-only; the app's ports are left out of the block, and
+  the app is recognised by where it's installed, not by its name
+  ([docs/killswitch-vpn-app.md](docs/killswitch-vpn-app.md)).
+
 ## [0.10.1] — 2026-12-12
 
 ### Added

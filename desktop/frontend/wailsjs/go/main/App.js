@@ -226,6 +226,10 @@ export function SetKillSwitch(arg1) {
   return window['go']['main']['App']['SetKillSwitch'](arg1);
 }
 
+export function SetKillSwitchApp(arg1) {
+  return window['go']['main']['App']['SetKillSwitchApp'](arg1);
+}
+
 export function SetPreferences(arg1) {
   return window['go']['main']['App']['SetPreferences'](arg1);
 }
