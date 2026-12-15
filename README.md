@@ -634,11 +634,12 @@ resolver's DNS lookups — and forwarded traffic (VMs, Internet Sharing) are not
 blocked; captive-portal login pages are unreachable until it's turned off; and
 some VPN apps send their own connection from your user account (Windscribe in
 WireGuard mode does — seen on a real Mac), which the kill switch would cut. It
-never does: it watches its own counters, and if it keeps blocking traffic the VPN
-carries while the VPN is up (apps route through the tunnel, so that's the VPN's
-own; IPv6 refused while the VPN carries only IPv4 is a leak stopped and doesn't
-count) it switches to "block when the VPN drops" (below) and says why, until you
-next turn it on or pick a mode; PPPoE/mobile uplinks named
+never does: if it keeps blocking traffic the VPN carries while the VPN is up and
+the VPN goes silent (traffic going in, nothing coming back), that's the VPN's own
+connection being cut, and it switches to "block when the VPN drops" (below) and
+says why, until you next turn it on, pick a mode, or the service restarts.
+Blocked packets alone never count (an app bound to Wi-Fi, IPv6 the VPN doesn't
+carry: those are leaks stopped); PPPoE/mobile uplinks named
 `ppp*` are treated as tunnels and not guarded; and turning it on reloads
 `/etc/pf.conf` when the loaded ruleset lacks its hook, which drops rules other
 tools inserted at runtime (some VPN clients' own kill switches may need toggling

@@ -33,8 +33,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   watches while the RiftRoute service runs. A stall block that catches the
   VPN's own reconnection lets it through rather than lock it out; a real drop
   never does. Blocking all the time ("always") stays the default; when it
-  sees itself cutting your VPN it now switches to this mode until you next
-  turn it on or pick a mode, instead of turning off.
+  sees itself cutting your VPN (blocking what the VPN carries while the VPN
+  goes silent) it now switches to this mode until you next turn it on, pick a
+  mode, or the service restarts, instead of turning off.
 
 ## [0.10.1] — 2026-12-12
 

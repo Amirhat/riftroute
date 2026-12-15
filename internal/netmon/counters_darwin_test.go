@@ -47,7 +47,7 @@ func TestIfaceCountersLoopback(t *testing.T) {
 func TestRouteMsgMatters(t *testing.T) {
 	msg := func(typ byte, flags uint32) []byte {
 		b := make([]byte, unix.SizeofRtMsghdr)
-		b[3] = typ
+		b[0], b[1], b[2], b[3] = byte(len(b)), byte(len(b)>>8), unix.RTM_VERSION, typ
 		b[8], b[9], b[10], b[11] = byte(flags), byte(flags>>8), byte(flags>>16), byte(flags>>24)
 		return b
 	}
@@ -67,7 +67,9 @@ func TestRouteMsgMatters(t *testing.T) {
 		{"someone's route get", msg(unix.RTM_GET, 0), false},
 		{"miss", msg(unix.RTM_MISS, 0), false},
 		{"refused request (any user can send these)", refused, false},
-		{"short route message: look anyway", msg(unix.RTM_DELETE, 0)[:16], true},
+		{"length not what was read (a malformed echo)", func() []byte { b := msg(unix.RTM_IFINFO, 0); b[0] = 200; return b }(), false},
+		{"runt route message", func() []byte { b := msg(unix.RTM_DELETE, 0)[:20]; b[0], b[1] = 20, 0; return b }(), false},
+		{"other version", func() []byte { b := msg(unix.RTM_IFINFO, 0); b[2] = unix.RTM_VERSION + 1; return b }(), false},
 		{"runt", []byte{1, 0}, false},
 	} {
 		if got := routeMsgMatters(c.b); got != c.want {

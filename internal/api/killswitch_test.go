@@ -31,6 +31,8 @@ func newKillSwitchServer(t *testing.T, ks killswitch.Manager) (*Server, *httptes
 		func() safety.Prober { return safety.NewFakeProber() }, "fake", nil)
 	srv := NewServer(svc, st, proto, uint32(0), "test", nil)
 	srv.SetKillSwitch(ks)
+	var tx uint64 // the main VPN by default: sending, nothing coming back (tests needing otherwise replace it)
+	srv.ksCounters = func(string) (uint64, uint64, error) { tx += 1500; return 0, tx, nil }
 	old := ksCheckDelay
 	ksCheckDelay = 0
 	t.Cleanup(func() { ksCheckDelay = old })
@@ -218,6 +220,60 @@ func TestKillSwitchFallsBackToOnDropRatherThanCutAConnectedVPN(t *testing.T) {
 	st, _ = srv.svc.State(ctx)
 	if on, _ := ks.Enabled(ctx); !on || st.KillSwitchMode != domain.KillSwitchAlways || st.KillSwitchNotice != "" {
 		t.Fatalf("turning it on again must go back to always: blocking=%v mode=%q notice=%q", on, st.KillSwitchMode, st.KillSwitchNotice)
+	}
+}
+
+// Blocked packets alone never mean "the VPN's own connection": any app can
+// bind a socket to Wi-Fi (curl --interface en0, WebRTC), and a VPN that
+// reconnected between looks has fresh counters. Always mode must keep
+// blocking unless the VPN itself went silent.
+func TestKillSwitchKeepsBlockingWhileTheVPNWorks(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		counters func(n uint64) (rx, tx uint64)
+	}{
+		{"replies keep arriving", func(n uint64) (uint64, uint64) { return n * 900, n * 1200 }},
+		{"the VPN reconnects between looks", func(n uint64) (uint64, uint64) { return 10 - n%2, 20 - n%2 }},
+		{"idle VPN", func(uint64) (uint64, uint64) { return 500, 500 }},
+	} {
+		ks := &killswitch.Fake{BlockAfterEnable: 7} // an app bound to en0, refused
+		srv, ts, _ := newKillSwitchServer(t, ks)
+		ctx := context.Background()
+		var n uint64
+		srv.ksCounters = func(string) (uint64, uint64, error) { n++; rx, tx := c.counters(n); return rx, tx, nil }
+		post(t, ts.URL+"/killswitch", `{"enabled":true}`)
+		for i := range 6 {
+			ks.BlockedPackets += 25
+			srv.SyncKillSwitch(ctx)
+			if on, _ := ks.Enabled(ctx); !on {
+				t.Fatalf("%s, sync %d: gave way while the VPN wasn't cut", c.name, i)
+			}
+		}
+		if st, _ := srv.svc.State(ctx); st.KillSwitchMode != domain.KillSwitchAlways || st.KillSwitchNotice != "" {
+			t.Fatalf("%s: mode=%q notice=%q", c.name, st.KillSwitchMode, st.KillSwitchNotice)
+		}
+	}
+}
+
+// A fallback to on_drop lasts until a restart: the daemon tries blocking all
+// the time again, so one misjudgement never weakens it for good.
+func TestKillSwitchRestartEndsAnAutomaticFallback(t *testing.T) {
+	ks := &killswitch.Fake{BlockAfterEnable: 979}
+	srv, ts, _ := newKillSwitchServer(t, ks)
+	ctx := context.Background()
+	post(t, ts.URL+"/killswitch", `{"enabled":true}`)
+	if st, _ := srv.svc.State(ctx); st.KillSwitchMode != domain.KillSwitchOnDrop {
+		t.Fatalf("setup: want the fallback, mode %q", st.KillSwitchMode)
+	}
+	ks.BlockAfterEnable = 0
+	srv.ksMode, srv.ksWant = "", false // a fresh daemon
+	srv.InitKillSwitch(ctx)
+	st, _ := srv.svc.State(ctx)
+	if on, _ := ks.Enabled(ctx); !on || st.KillSwitchMode != domain.KillSwitchAlways {
+		t.Fatalf("after a restart: blocking=%v mode=%q, want always and blocking", on, st.KillSwitchMode)
+	}
+	if v, _, _ := srv.store.GetSetting(domain.SettingKillSwitchModeAuto); v != "" {
+		t.Fatalf("auto fallback survived a restart: %q", v)
 	}
 }
 

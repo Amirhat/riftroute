@@ -41,7 +41,7 @@ export const KILL_SWITCH_MODE_OPTIONS: { value: KillSwitchMode; label: string; h
   {
     value: 'on_drop',
     label: 'Block when the VPN drops',
-    help: 'Nothing is blocked while your VPN works. The moment it drops or stops passing traffic, apps are cut off until it’s back. For a VPN whose own connection runs as your user (Windscribe in WireGuard mode) with its own firewall off.',
+    help: 'Nothing is blocked while your VPN works. The moment it drops or stops passing traffic, apps are cut off until it’s back. For a VPN whose own connection runs as your user (Windscribe in WireGuard mode) with its own firewall off. While the VPN is up it doesn’t stop IPv6 or apps going around it, and it watches only while the RiftRoute service runs.',
   },
 ]
 

@@ -688,6 +688,7 @@ func run() error {
 	// as profiles change, and (on_drop mode) block the moment the VPN's
 	// routes vanish — routing-socket events wake it at once, the tick is the
 	// fallback and reads the counters. No-op while the kill switch is off.
+	const kickGap = 500 * time.Millisecond
 	go supervise(ctx, logger, "killswitch-sync", func(c context.Context) {
 		c, cancel := context.WithCancel(c) // a restart after a panic closes this run's socket
 		defer cancel()
@@ -706,14 +707,11 @@ func run() error {
 					continue
 				}
 				srv.KickKillSwitch(c)
-				// A VPN going down is a burst (routes, addresses, link): look
-				// once more after it settles, at most every 250ms.
-				time.Sleep(250 * time.Millisecond)
-				select {
-				case <-changes:
-					srv.KickKillSwitch(c)
-				default:
-				}
+				// At most one look per kickGap: a VPN going down is a burst
+				// (routes, addresses, link), and any local user can make the
+				// kernel send messages. What arrives meanwhile is coalesced
+				// into one more look right after.
+				time.Sleep(kickGap)
 			}
 		}
 	})
