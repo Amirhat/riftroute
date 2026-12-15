@@ -162,6 +162,62 @@ func TestOnDropBlocksWhenTheVPNStallsAndLiftsWhenTrafficReturns(t *testing.T) {
 	}
 }
 
+// Saying "on" again (or switching from always mode) while blocking keeps the
+// rules in force: lifting them first, even for a moment, leaks while the VPN
+// is down.
+func TestOnDropReenablingWhileBlockingLeavesNoGap(t *testing.T) {
+	r := newOnDrop(t)
+	ctx := context.Background()
+	r.prov.SetVPN(false)
+	r.srv.KickKillSwitch(ctx)
+	standbys := r.ks.Standbys
+	post(t, r.url+"/killswitch", `{"enabled":true}`)
+	post(t, r.url+"/killswitch", `{"enabled":true,"mode":"on_drop"}`)
+	if !r.blocking(t) || r.ks.Standbys != standbys {
+		t.Fatalf("re-enabling lifted the block (blocking=%v, standbys %d→%d)", r.blocking(t), standbys, r.ks.Standbys)
+	}
+	post(t, r.url+"/killswitch", `{"enabled":true,"mode":"always"}`)
+	post(t, r.url+"/killswitch", `{"enabled":true,"mode":"on_drop"}`)
+	if !r.blocking(t) || r.ks.Standbys != standbys {
+		t.Fatalf("always → on_drop with the VPN down lifted the block (blocking=%v, standbys %d→%d)", r.blocking(t), standbys, r.ks.Standbys)
+	}
+	r.prov.SetVPN(true)
+	r.srv.KickKillSwitch(ctx)
+	if r.blocking(t) {
+		t.Fatal("the VPN is back: the block must lift")
+	}
+}
+
+// Off and on again starts the VPN watch afresh: an old stall must not block
+// a VPN that has worked fine since.
+func TestOnDropTurningBackOnForgetsAnOldStall(t *testing.T) {
+	r := newOnDrop(t)
+	r.tick(time.Second, 0, 0)
+	for range 8 {
+		r.tick(3*time.Second, 0, 2000)
+	}
+	if !r.blocking(t) {
+		t.Fatal("setup: the VPN stalled, must block")
+	}
+	post(t, r.url+"/killswitch", `{"enabled":false}`)
+	r.now = r.now.Add(time.Hour)
+	r.rx += 1 << 20 // an hour of normal traffic
+	post(t, r.url+"/killswitch", `{"enabled":true}`)
+	if r.blocking(t) {
+		t.Fatal("blocked a working VPN over a stall from before it was turned off")
+	}
+	evs, _ := r.srv.store.ListAudit(time.Time{}, 20)
+	stalls := 0
+	for _, e := range evs {
+		if e.Action == "killswitch" && e.Result == "blocking" {
+			stalls++
+		}
+	}
+	if stalls != 1 {
+		t.Fatalf("History has %d blocking entries, want the one real stall", stalls)
+	}
+}
+
 func TestOnDropIdleVPNIsNotAStall(t *testing.T) {
 	r := newOnDrop(t)
 	for range 40 { // two minutes of nothing in, nothing out

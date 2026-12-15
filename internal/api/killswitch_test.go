@@ -208,6 +208,67 @@ func TestKillSwitchFallsBackToOnDropRatherThanCutAConnectedVPN(t *testing.T) {
 	if v, _, _ := srv.store.GetSetting(killSwitchKey); v != "true" {
 		t.Fatal("it is still on, and must say so after a restart")
 	}
+	// The fallback is the daemon's, not the user's: their mode is untouched,
+	// so turning it on again tries blocking all the time again.
+	if v, _, _ := srv.store.GetSetting(domain.SettingKillSwitchMode); v == string(domain.KillSwitchOnDrop) {
+		t.Fatal("an automatic fallback must never be saved as the user's mode")
+	}
+	ks.BlockAfterEnable = 0 // the user switched their VPN to IKEv2: nothing of theirs hits the block
+	post(t, ts.URL+"/killswitch", `{"enabled":true}`)
+	st, _ = srv.svc.State(ctx)
+	if on, _ := ks.Enabled(ctx); !on || st.KillSwitchMode != domain.KillSwitchAlways || st.KillSwitchNotice != "" {
+		t.Fatalf("turning it on again must go back to always: blocking=%v mode=%q notice=%q", on, st.KillSwitchMode, st.KillSwitchNotice)
+	}
+}
+
+// On a dual-stack network with a VPN that carries only IPv4 (and its own
+// firewall off), apps' IPv6 leaves through en0: always mode blocks it. That
+// is the kill switch doing its job — never "the VPN's own connection" — or
+// it would fall back and let IPv6 leak.
+func TestKillSwitchIPv6LeaksNeverCountAsTheVPNsOwn(t *testing.T) {
+	ks := &killswitch.Fake{}
+	srv, ts, prov := newKillSwitchServer(t, ks)
+	ctx := context.Background()
+	post(t, ts.URL+"/killswitch", `{"enabled":true}`)
+	for i, n := range []uint64{30, 200, 900, 4000} {
+		ks.BlockedV6 = n
+		srv.SyncKillSwitch(ctx)
+		if on, _ := ks.Enabled(ctx); !on {
+			t.Fatalf("sync %d: gave way over blocked IPv6 the VPN doesn't carry", i)
+		}
+	}
+	if st, _ := srv.svc.State(ctx); st.KillSwitchMode != domain.KillSwitchAlways {
+		t.Fatalf("mode = %q", st.KillSwitchMode)
+	}
+	// Once the VPN carries IPv6 too, apps' IPv6 goes through it: IPv6 blocked
+	// on en0 is then the VPN's own.
+	prov.AddSystemRoute(domain.Route{DstCIDR: "::/0", Iface: "utun3", Family: domain.FamilyV6, Owner: domain.OwnerVPN})
+	for _, n := range []uint64{5000, 6000} {
+		ks.BlockedV6 = n
+		srv.SyncKillSwitch(ctx)
+	}
+	if st, _ := srv.svc.State(ctx); st.KillSwitchMode != domain.KillSwitchOnDrop {
+		t.Fatalf("IPv6 blocked inside what the VPN carries: want on_drop, got %q", st.KillSwitchMode)
+	}
+}
+
+// Always mode wanted but not in force (no network at boot yet, or another
+// firewall reloaded pf.conf): still on — the user's choice — so the app's
+// mode chooser, which sends the current on/off, can't turn it off.
+func TestKillSwitchStaysOnWhileItsRulesAreBeingPutBack(t *testing.T) {
+	ks := &killswitch.Fake{}
+	srv, ts, _ := newKillSwitchServer(t, ks)
+	ctx := context.Background()
+	post(t, ts.URL+"/killswitch", `{"enabled":true}`)
+	_ = ks.Disable(ctx) // e.g. a VPN client reloading pf.conf without the hook
+	st, _ := srv.svc.State(ctx)
+	if !st.KillSwitch || st.KillSwitchBlocking {
+		t.Fatalf("want on, not blocking right now; got on=%v blocking=%v", st.KillSwitch, st.KillSwitchBlocking)
+	}
+	srv.SyncKillSwitch(ctx) // the re-sync puts it back
+	if on, _ := ks.Enabled(ctx); !on {
+		t.Fatal("the re-sync must re-assert it")
+	}
 }
 
 func TestKillSwitchStaysOnWhenTheVPNIsUnaffected(t *testing.T) {
@@ -249,6 +310,9 @@ func TestKillSwitchGivesWayWhenItStartsCuttingTheVPN(t *testing.T) {
 	evs, _ := srv.store.ListAudit(time.Time{}, 10)
 	if len(evs) == 0 || evs[0].Action != "killswitch" {
 		t.Fatalf("give-way not in History: %+v", evs)
+	}
+	if v, _, _ := srv.store.GetSetting(domain.SettingKillSwitchMode); v == string(domain.KillSwitchOnDrop) {
+		t.Fatal("an automatic fallback must never be saved as the user's mode")
 	}
 	// An explicit choice clears the notice.
 	post(t, ts.URL+"/killswitch", `{"enabled":false}`)

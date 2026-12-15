@@ -14,7 +14,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   itself off ("your VPN's own connection runs as your user account"), which
   is exactly when it was needed. It now goes by the main VPN's catch-all
   route: blocked traffic while that's gone is leaks stopped, never a reason to
-  let go.
+  let go. Blocked IPv6 the VPN doesn't carry (a dual-stack network, a VPN
+  routing only IPv4) no longer counts as the VPN's own connection either.
+- **Picking a kill switch mode could turn it off** while its rules were being
+  put back (at boot, or after another firewall reloaded pf). "On" is now your
+  choice; Settings and `killswitch status` say when it isn't in force yet.
 
 ### Added
 - **Kill switch mode: block when the VPN drops** (Settings, or
@@ -29,8 +33,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   watches while the RiftRoute service runs. A stall block that catches the
   VPN's own reconnection lets it through rather than lock it out; a real drop
   never does. Blocking all the time ("always") stays the default; when it
-  sees itself cutting your VPN it now switches to this mode instead of
-  turning off.
+  sees itself cutting your VPN it now switches to this mode until you next
+  turn it on or pick a mode, instead of turning off.
 
 ## [0.10.1] — 2026-12-12
 

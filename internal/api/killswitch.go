@@ -57,6 +57,21 @@ const ksOnDropNotice = "Your VPN's own connection runs as your user account (for
 // kill switch turned itself off exactly when it was needed.
 func (s *Server) mainVPNUp(ctx context.Context) bool { return s.svc.MainVPN(ctx) != "" }
 
+// vpnBlocked is what the kill switch refused in the families the main VPN
+// carries: there apps go through the tunnel, so blocked traffic is the VPN's
+// own. IPv6 refused while the VPN carries only IPv4 is apps leaking — the
+// kill switch doing its job, never a reason to let go.
+func (s *Server) vpnBlocked(ctx context.Context) (uint64, error) {
+	v4, v6, err := s.killSwitch.Blocked(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if s.svc.MainVPNCarriesV6(ctx) {
+		v4 += v6
+	}
+	return v4, nil
+}
+
 // cutsVPN gives the kill switch a moment after (re)loading and reports
 // whether, with the main VPN up, it has blocked anything — i.e. the VPN's own
 // connection. Caller holds ksMu.
@@ -69,16 +84,19 @@ func (s *Server) cutsVPN(ctx context.Context) bool {
 		return false
 	case <-time.After(ksCheckDelay):
 	}
-	n, err := s.killSwitch.Blocked(ctx)
+	n, err := s.vpnBlocked(ctx)
 	return err == nil && n > 0
 }
 
 // fallBackToOnDrop: always-mode blocking was cutting the VPN's own
 // connection, so the kill switch switches to on_drop — never cutting a
 // working VPN, still blocking when it drops — and says why (Settings and
-// Diagnostics show it; History logs it). Caller holds ksMu.
+// Diagnostics show it; History logs it). Only until the user's next choice:
+// it never replaces their saved mode, so turning the kill switch on again
+// goes back to blocking all the time. Caller holds ksMu.
 func (s *Server) fallBackToOnDrop(ctx context.Context) {
-	s.setKillSwitchMode(domain.KillSwitchOnDrop)
+	s.ksMode, s.ksWatch = domain.KillSwitchOnDrop, vpnWatch{}
+	s.setSetting(domain.SettingKillSwitchModeAuto, string(domain.KillSwitchOnDrop))
 	s.ksEngaged, s.ksLast = false, killswitch.Config{}
 	if err := s.killSwitch.Standby(ctx); err != nil {
 		// The rules stay loaded: the next sync sees them and lifts them.
@@ -96,20 +114,26 @@ func (s *Server) audit(result, reason string) {
 	}
 }
 
-func (s *Server) setKillSwitchNotice(v string) {
+func (s *Server) setKillSwitchNotice(v string) { s.setSetting(domain.SettingKillSwitchNotice, v) }
+
+func (s *Server) setSetting(k, v string) {
 	if s.store != nil {
-		_ = s.store.SetSetting(domain.SettingKillSwitchNotice, v)
+		if err := s.store.SetSetting(k, v); err != nil {
+			s.log.Warn("kill switch setting not persisted", "key", k, "err", err)
+		}
 	}
 }
 
-// setKillSwitchMode records the mode and starts its VPN watch afresh.
-// Caller holds ksMu.
-func (s *Server) setKillSwitchMode(m domain.KillSwitchMode) {
-	s.ksMode, s.ksWatch = m, vpnWatch{}
-	if s.store != nil {
-		if err := s.store.SetSetting(domain.SettingKillSwitchMode, string(m)); err != nil {
-			s.log.Warn("kill switch mode not persisted", "err", err)
-		}
+// chooseKillSwitchMode applies an explicit request: the named mode, else
+// the user's saved one. Either way it ends an automatic fallback, and a
+// changed mode starts its VPN watch afresh. Caller holds ksMu.
+func (s *Server) chooseKillSwitchMode(m domain.KillSwitchMode) {
+	s.setSetting(domain.SettingKillSwitchModeAuto, "")
+	if m != "" {
+		s.setSetting(domain.SettingKillSwitchMode, string(m))
+	}
+	if m = s.svc.KillSwitchMode(); m != s.ksMode {
+		s.ksMode, s.ksWatch = m, vpnWatch{}
 	}
 }
 
@@ -146,21 +170,25 @@ func (s *Server) handleKillSwitch(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	s.ksMu.Lock()
 	s.setKillSwitchNotice("") // an explicit choice clears the last notice
-	if req.Mode != "" && req.Mode != s.ksMode {
-		s.setKillSwitchMode(req.Mode)
-	}
+	s.chooseKillSwitchMode(req.Mode)
 	var err error
 	switch {
 	case !req.Enabled:
 		if err = s.killSwitch.Disable(ctx); err == nil {
-			s.ksWant, s.ksEngaged = false, false
+			s.ksWant, s.ksEngaged, s.ksWatch = false, false, vpnWatch{}
 			s.persistKillSwitch(false)
 		}
 	case s.ksMode == domain.KillSwitchOnDrop:
-		// Hooked now, so blocking on a drop is one anchor load; lifts
-		// always-mode rules if those were in force.
-		if err = s.killSwitch.Standby(ctx); err == nil {
-			s.ksWant, s.ksEngaged, s.ksLast = true, false, killswitch.Config{}
+		// Rules already loaded (blocking now, or always mode's) stay until
+		// syncOnDrop decides: lifting them first would open a gap while the
+		// VPN is down. Otherwise hook in now, so blocking on a drop is one
+		// anchor load.
+		if s.ksEngaged = s.killSwitch.Status(ctx).Loaded; !s.ksEngaged {
+			s.ksLast = killswitch.Config{}
+			err = s.killSwitch.Standby(ctx)
+		}
+		if err == nil {
+			s.ksWant = true
 			s.persistKillSwitch(true)
 			s.syncOnDrop(ctx, false) // the VPN may be down right now
 		}
@@ -187,16 +215,12 @@ func (s *Server) handleKillSwitch(w http.ResponseWriter, r *http.Request) {
 		"backend": s.killSwitch.Backend()})
 }
 
-// killSwitchView is what the API reports: on (always: rules in force;
-// on_drop: watching), the mode, and whether rules are in force. Caller holds
+// killSwitchView is what the API reports: on (the user's choice, as in
+// State), the mode in force, and whether rules are in force. Caller holds
 // ksMu.
 func (s *Server) killSwitchView(ctx context.Context) (on bool, mode domain.KillSwitchMode, blocking bool) {
 	blocking, _ = s.killSwitch.Enabled(ctx)
-	on = blocking
-	if s.ksMode == domain.KillSwitchOnDrop {
-		on = s.ksWant
-	}
-	return on, s.ksMode, blocking
+	return s.ksWant || (blocking && s.ksMode == domain.KillSwitchAlways), s.ksMode, blocking
 }
 
 // InitKillSwitch runs once at daemon start and restores the user's saved
@@ -322,7 +346,7 @@ func (s *Server) syncOnDrop(ctx context.Context, periodic bool) {
 		// apps go through the tunnel, so anything blocked is the VPN's own
 		// reconnection. Let it through (the counters restart at each load).
 		if s.ksEngaged && s.ksWatch.stalled && !s.ksWatch.yield {
-			if n, err := s.killSwitch.Blocked(ctx); err == nil && n > 0 {
+			if n, err := s.vpnBlocked(ctx); err == nil && n > 0 {
 				s.ksWatch.yield = true
 				s.log.Warn("kill switch: blocking for the stalled VPN was cutting its own reconnection; lifted while its routes are in place")
 			}
@@ -420,7 +444,7 @@ const ksStrikesToYield = 2
 // With the VPN down, blocked traffic is apps that would leak: the job.
 // Caller holds ksMu.
 func (s *Server) watchForVPNCut(ctx context.Context) {
-	n, err := s.killSwitch.Blocked(ctx)
+	n, err := s.vpnBlocked(ctx)
 	if err != nil {
 		return
 	}
@@ -445,7 +469,7 @@ func (s *Server) disableKillSwitch(ctx context.Context) error {
 	}
 	s.ksMu.Lock()
 	defer s.ksMu.Unlock()
-	s.ksWant, s.ksEngaged = false, false
+	s.ksWant, s.ksEngaged, s.ksWatch = false, false, vpnWatch{}
 	s.persistKillSwitch(false)
 	return s.killSwitch.Disable(ctx)
 }

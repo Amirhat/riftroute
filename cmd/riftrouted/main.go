@@ -689,6 +689,8 @@ func run() error {
 	// routes vanish — routing-socket events wake it at once, the tick is the
 	// fallback and reads the counters. No-op while the kill switch is off.
 	go supervise(ctx, logger, "killswitch-sync", func(c context.Context) {
+		c, cancel := context.WithCancel(c) // a restart after a panic closes this run's socket
+		defer cancel()
 		t := time.NewTicker(3 * time.Second)
 		defer t.Stop()
 		changes := netmon.RouteChanges(c)

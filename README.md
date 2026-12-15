@@ -634,9 +634,11 @@ resolver's DNS lookups — and forwarded traffic (VMs, Internet Sharing) are not
 blocked; captive-portal login pages are unreachable until it's turned off; and
 some VPN apps send their own connection from your user account (Windscribe in
 WireGuard mode does — seen on a real Mac), which the kill switch would cut. It
-never does: it watches its own counters, and if it blocks anything while a tunnel
-is up (apps route through the tunnel, so that's the VPN's own traffic) it switches
-to "block when the VPN drops" (below) and says why; PPPoE/mobile uplinks named
+never does: it watches its own counters, and if it keeps blocking traffic the VPN
+carries while the VPN is up (apps route through the tunnel, so that's the VPN's
+own; IPv6 refused while the VPN carries only IPv4 is a leak stopped and doesn't
+count) it switches to "block when the VPN drops" (below) and says why, until you
+next turn it on or pick a mode; PPPoE/mobile uplinks named
 `ppp*` are treated as tunnels and not guarded; and turning it on reloads
 `/etc/pf.conf` when the loaded ruleset lacks its hook, which drops rules other
 tools inserted at runtime (some VPN clients' own kill switches may need toggling
@@ -656,8 +658,11 @@ Trade-offs: it watches only while the RiftRoute service runs; while it blocks, a
 VPN app running as your user reconnects only on standard VPN ports, so one that
 must reach its own servers or API on other ports first may need the kill switch
 turned off to reconnect (VPNs running as administrator, such as macOS IKEv2,
-aren't affected); and it
-doesn't stop IPv6 or apps going around a VPN that is up. A stall block that
+aren't affected); it judges the VPN by its IPv4 catch-all, so it doesn't stop
+IPv6 or apps going around a VPN that is up; and a VPN that routes through its
+own routing table (Linux wg-quick, a Tailscale exit node) has no main-table
+catch-all, so it always reads as down and this mode blocks all the time — use
+"always" there. A stall block that
 catches the VPN's own reconnection is lifted (the VPN's routes are still in
 place, so apps can't leak); a real drop's block never is.
 

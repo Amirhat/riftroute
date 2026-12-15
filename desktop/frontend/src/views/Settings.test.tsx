@@ -153,6 +153,22 @@ describe('Settings — updates & telemetry preferences', () => {
     expect(screen.getByText(/Blocking now: your VPN is down/)).toBeInTheDocument()
   })
 
+  // Always mode wanted but not in force (boot, or another firewall reloaded
+  // pf): the toggle stays on — the user's choice — and the gap is named. A
+  // mode change from here must keep the kill switch on.
+  it('keeps an always-mode kill switch on while its rules are being put back', async () => {
+    current = {
+      ...base, preferences: { updates: 'auto', telemetry: 'full' },
+      kill_switch: true, kill_switch_mode: 'always', kill_switch_blocking: false,
+    }
+    mockApi.setKillSwitch.mockResolvedValue(undefined)
+    await renderSettings()
+    expect(screen.getByText(/Not blocking right now: RiftRoute is putting its rules back/)).toBeInTheDocument()
+    const modes = screen.getByRole('radiogroup', { name: 'Kill switch mode' })
+    fireEvent.click(modes.querySelector('input[value="on_drop"]') as HTMLInputElement)
+    await waitFor(() => expect(mockApi.setKillSwitch).toHaveBeenCalledWith(true, 'on_drop'))
+  })
+
   // A daemon from before modes sends no mode: no chooser it can't honor.
   it('hides the mode chooser for daemons without modes', async () => {
     current = { ...base, preferences: { updates: 'auto', telemetry: 'full' } }

@@ -60,6 +60,10 @@ func killswitchToggleCmd(use string, on bool) *cobra.Command {
 			if st.KillSwitchNotice != "" {
 				fmt.Fprintln(cmd.OutOrStdout(), st.KillSwitchNotice)
 			}
+			if m != "" && st.KillSwitchMode == "" {
+				fmt.Fprintln(cmd.ErrOrStderr(), "warning: the RiftRoute service predates kill switch modes and ignored --mode "+
+					"(it blocks all the time); update it: sudo riftroute daemon install")
+			}
 			return nil
 		},
 	}
@@ -86,6 +90,8 @@ func killSwitchLine(st domain.State) string {
 		line += " (on-drop, watching the VPN)"
 	case st.KillSwitchMode == domain.KillSwitchOnDrop:
 		line += " (mode: on-drop)"
+	case st.KillSwitchMode == domain.KillSwitchAlways && st.KillSwitch && !st.KillSwitchBlocking:
+		line += " (not in force right now: putting its rules back)"
 	}
 	return line
 }

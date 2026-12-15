@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -17,11 +18,18 @@ import (
 // again: their content is never trusted. The channel closes when ctx ends or
 // the socket fails; nil if it can't be opened. Callers keep polling.
 func RouteChanges(ctx context.Context) <-chan struct{} {
+	// Under ForkLock, as the net package does: a child exec'd between socket
+	// and CloseOnExec (pfctl, openvpn, charon…) would inherit a privileged
+	// routing socket.
+	syscall.ForkLock.RLock()
 	fd, relevant, err := openRouteSocket()
+	if err == nil {
+		unix.CloseOnExec(fd)
+	}
+	syscall.ForkLock.RUnlock()
 	if err != nil {
 		return nil
 	}
-	unix.CloseOnExec(fd) // never handed to pfctl, openvpn, charon…
 	if err := unix.SetNonblock(fd, true); err != nil {
 		_ = unix.Close(fd)
 		return nil

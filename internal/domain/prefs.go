@@ -40,9 +40,13 @@ func (l TelemetryLevel) Valid() bool {
 // Settings keys for the kill switch: the user's on/off choice ("true" /
 // "false"), its mode, and State.KillSwitchNotice.
 const (
-	SettingKillSwitch       = "kill_switch"
-	SettingKillSwitchMode   = "kill_switch_mode"
-	SettingKillSwitchNotice = "kill_switch_notice"
+	SettingKillSwitch     = "kill_switch"
+	SettingKillSwitchMode = "kill_switch_mode"
+	// SettingKillSwitchModeAuto is a mode the daemon fell back to on its own
+	// (always mode was cutting the VPN): in force until the user's next
+	// choice, never saved as the user's mode.
+	SettingKillSwitchModeAuto = "kill_switch_mode_auto"
+	SettingKillSwitchNotice   = "kill_switch_notice"
 )
 
 // KillSwitchMode is when the kill switch blocks.

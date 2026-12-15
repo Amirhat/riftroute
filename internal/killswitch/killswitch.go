@@ -178,11 +178,13 @@ type Manager interface {
 	// Enabled reports whether the kill switch is actually in force.
 	Enabled(ctx context.Context) (bool, error)
 	Status(ctx context.Context) Status
-	// Blocked is how many packets the kill switch has refused since its rules
-	// were last (re)loaded. While a tunnel is up, apps route through it, so
-	// user traffic blocked on a physical interface is the VPN's OWN
-	// connection — the signal the daemon uses to never cut a working VPN.
-	Blocked(ctx context.Context) (uint64, error)
+	// Blocked is how many IPv4 and IPv6 packets the kill switch has refused
+	// since its rules were last (re)loaded. While the VPN carries a family,
+	// apps route through it, so that family's user traffic blocked on a
+	// physical interface is the VPN's OWN connection — the signal the daemon
+	// uses to never cut a working VPN. A family the VPN doesn't carry (IPv6
+	// on a VPN that only routes IPv4) is apps leaking: never that signal.
+	Blocked(ctx context.Context) (v4, v6 uint64, err error)
 	Backend() string // "nftables" | "pf" | "fake" | "unsupported"
 }
 
@@ -241,8 +243,11 @@ func PfRuleset(cfg Config) string {
 	b.WriteString("# RiftRoute kill switch: your apps reach the internet only through a VPN tunnel.\n")
 	fmt.Fprintf(&b, "table <rr_ks_allow> persist { %s }\n", strings.Join(allowList(cfg), " "))
 	on := strings.Join(cfg.PhysIfaces, " ")
-	fmt.Fprintf(&b, "block return out on { %s } proto udp to ! <rr_ks_allow> port { %s } %s\n", on, portsExcept(vpnUDPPorts), pfUsers)
-	fmt.Fprintf(&b, "block return out on { %s } proto tcp to ! <rr_ks_allow> port { %s } %s\n", on, portsExcept(vpnTCPPorts), pfUsers)
+	// One rule per family, so Blocked can tell them apart.
+	for _, af := range []string{"inet", "inet6"} {
+		fmt.Fprintf(&b, "block return out on { %s } %s proto udp to ! <rr_ks_allow> port { %s } %s\n", on, af, portsExcept(vpnUDPPorts), pfUsers)
+		fmt.Fprintf(&b, "block return out on { %s } %s proto tcp to ! <rr_ks_allow> port { %s } %s\n", on, af, portsExcept(vpnTCPPorts), pfUsers)
+	}
 	return b.String()
 }
 
@@ -304,7 +309,9 @@ func NftRuleset(cfg Config) string {
 	// Policy-based IPsec (strongSwan, libreswan) has no tunnel interface: the
 	// plaintext leaves "via eth0" before encryption. Let it through.
 	b.WriteString("    rt ipsec exists accept\n")
-	fmt.Fprintf(&b, "    %s meta l4proto { tcp, udp } counter reject\n", nftUsers)
+	for _, af := range []string{"ipv4", "ipv6"} { // one counter per family
+		fmt.Fprintf(&b, "    meta nfproto %s %s meta l4proto { tcp, udp } counter reject\n", af, nftUsers)
+	}
 	b.WriteString("  }\n}\n")
 	return b.String()
 }
@@ -433,16 +440,18 @@ func (m *realManager) Standby(ctx context.Context) error {
 	}
 }
 
-func (m *realManager) Blocked(ctx context.Context) (uint64, error) {
+func (m *realManager) Blocked(ctx context.Context) (v4, v6 uint64, err error) {
 	switch m.backend {
 	case "pf":
 		out, err := runStdout(ctx, "pfctl", "-a", pfAnchor, "-v", "-s", "rules")
-		return ParsePfBlocked(out), err
+		v4, v6 = ParsePfBlocked(out)
+		return v4, v6, err
 	case "nftables":
 		out, err := runStdout(ctx, "nft", "list", "table", "inet", nftTable)
-		return ParseNftBlocked(out), err
+		v4, v6 = ParseNftBlocked(out)
+		return v4, v6, err
 	}
-	return 0, nil
+	return 0, 0, nil
 }
 
 var (
@@ -451,21 +460,46 @@ var (
 )
 
 // ParsePfBlocked sums the per-rule packet counters of `pfctl -v -s rules`
-// for our anchor (it holds only block rules).
-func ParsePfBlocked(out string) uint64 { return sumMatches(rePfPackets, out) }
+// for our anchor (it holds only block rules) by family: each rule line names
+// its family and its counters follow it. A rule naming none (loaded by an
+// older version) counts as IPv4.
+func ParsePfBlocked(out string) (v4, v6 uint64) {
+	inet6 := false
+	for _, line := range strings.Split(out, "\n") {
+		if !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
+			inet6 = strings.Contains(line, " inet6 ")
+			continue
+		}
+		for _, m := range rePfPackets.FindAllStringSubmatch(line, -1) {
+			if inet6 {
+				v6 += atou(m[1])
+			} else {
+				v4 += atou(m[1])
+			}
+		}
+	}
+	return v4, v6
+}
 
 // ParseNftBlocked sums the counters in `nft list table` (only the reject
-// rule carries one).
-func ParseNftBlocked(out string) uint64 { return sumMatches(reNftCounter, out) }
-
-func sumMatches(re *regexp.Regexp, out string) uint64 {
-	var n uint64
-	for _, m := range re.FindAllStringSubmatch(out, -1) {
-		var v uint64
-		fmt.Sscan(m[1], &v)
-		n += v
+// rules carry one) by family; a rule naming none counts as IPv4.
+func ParseNftBlocked(out string) (v4, v6 uint64) {
+	for _, line := range strings.Split(out, "\n") {
+		for _, m := range reNftCounter.FindAllStringSubmatch(line, -1) {
+			if strings.Contains(line, "nfproto ipv6") {
+				v6 += atou(m[1])
+			} else {
+				v4 += atou(m[1])
+			}
+		}
 	}
-	return n
+	return v4, v6
+}
+
+func atou(s string) uint64 {
+	var v uint64
+	fmt.Sscan(s, &v)
+	return v
 }
 
 func (m *realManager) Enabled(ctx context.Context) (bool, error) {
@@ -643,15 +677,18 @@ func runStdin(ctx context.Context, stdin, name string, args ...string) error {
 
 // Fake is an in-memory kill switch for tests and the fake provider.
 type Fake struct {
-	mu      sync.Mutex
-	on      bool
-	standby bool
-	last    Config
-	Enables int // how many times Enable ran (re-syncs included)
-	// BlockedPackets is what Blocked reports; reloading rules resets it, as
-	// with the real backends — to BlockAfterEnable, which simulates a VPN
-	// whose own connection the rules start cutting.
+	mu       sync.Mutex
+	on       bool
+	standby  bool
+	last     Config
+	Enables  int // how many times Enable ran (re-syncs included)
+	Standbys int // how many times Standby ran (each lifts any block)
+	// BlockedPackets / BlockedV6 are what Blocked reports (IPv4, IPv6);
+	// reloading rules resets them, as with the real backends — IPv4 to
+	// BlockAfterEnable, which simulates a VPN whose own connection the rules
+	// start cutting.
 	BlockedPackets   uint64
+	BlockedV6        uint64
 	BlockAfterEnable uint64
 }
 
@@ -665,7 +702,7 @@ func (f *Fake) Enable(_ context.Context, cfg Config) error {
 	defer f.mu.Unlock()
 	f.on, f.standby, f.last = true, false, cfg
 	f.Enables++
-	f.BlockedPackets = f.BlockAfterEnable
+	f.BlockedPackets, f.BlockedV6 = f.BlockAfterEnable, 0
 	return nil
 }
 
@@ -680,7 +717,8 @@ func (f *Fake) Standby(_ context.Context) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.on, f.standby = false, true
-	f.BlockedPackets = 0
+	f.Standbys++
+	f.BlockedPackets, f.BlockedV6 = 0, 0
 	return nil
 }
 
@@ -697,12 +735,12 @@ func (f *Fake) Enabled(_ context.Context) (bool, error) {
 	return f.on, nil
 }
 
-// Blocked returns BlockedPackets (tests set it to simulate traffic hitting
-// the rules).
-func (f *Fake) Blocked(_ context.Context) (uint64, error) {
+// Blocked returns BlockedPackets and BlockedV6 (tests set them to simulate
+// traffic hitting the rules).
+func (f *Fake) Blocked(_ context.Context) (v4, v6 uint64, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.BlockedPackets, nil
+	return f.BlockedPackets, f.BlockedV6, nil
 }
 
 func (f *Fake) Status(_ context.Context) Status {

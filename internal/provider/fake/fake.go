@@ -416,6 +416,23 @@ func (p *Provider) SetTunnelIface(name, addr string, up bool) {
 	}
 }
 
+// AddSystemRoute installs a route someone else owns — a VPN client, the OS
+// (tests).
+func (p *Provider) AddSystemRoute(rt domain.Route) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.appendRoute(rt)
+}
+
+// RemoveSystemRoute drops the first route for cidr, whoever owns it (tests).
+func (p *Provider) RemoveSystemRoute(fam domain.Family, cidr string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if idx := p.indexOfCIDR(fam, cidr); idx >= 0 {
+		p.removeRoute(fam, idx)
+	}
+}
+
 // ListTable lists another routing table (SetTailscale fills Tailscale's).
 func (p *Provider) ListTable(_ context.Context, family domain.Family, table string) ([]domain.Route, error) {
 	p.mu.Lock()

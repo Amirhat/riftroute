@@ -961,21 +961,36 @@ func (s *Service) resolveVPN(ctx context.Context, fam domain.Family) (netip.Addr
 	return netip.Addr{}, ""
 }
 
-// MainVPN names the interface carrying the main VPN's catch-all (IPv4, else
-// IPv6), or "" when no VPN carries this machine's internet traffic. Being up
-// isn't enough: macOS always has system utuns up.
+// MainVPN names the interface carrying the main VPN's IPv4 catch-all, or ""
+// when IPv4 traffic would leave in the clear. Being up isn't enough: macOS
+// always has system utuns up. IPv6 counts only on a network with no
+// physical IPv4 path: a VPN keeping its IPv6 routes (or another VPN holding
+// ::/0) must never hide its IPv4 catch-all going away.
 func (s *Service) MainVPN(ctx context.Context) string {
 	if _, ifn := s.resolveVPN(ctx, domain.FamilyV4); ifn != "" {
 		return ifn
+	}
+	if _, _, err := s.prov.DefaultGateway(ctx, domain.FamilyV4); err == nil {
+		return ""
 	}
 	_, ifn := s.resolveVPN(ctx, domain.FamilyV6)
 	return ifn
 }
 
-// KillSwitchMode is the saved kill switch mode (always when unset or unknown).
+// MainVPNCarriesV6 reports whether the main VPN also holds the IPv6
+// catch-all, i.e. apps' IPv6 goes through it too.
+func (s *Service) MainVPNCarriesV6(ctx context.Context) bool {
+	_, ifn := s.resolveVPN(ctx, domain.FamilyV6)
+	return ifn != ""
+}
+
+// KillSwitchMode is the kill switch mode in force: one the daemon fell back
+// to on its own, else the user's (always when unset or unknown).
 func (s *Service) KillSwitchMode() domain.KillSwitchMode {
-	if m := domain.KillSwitchMode(s.setting(domain.SettingKillSwitchMode)); m.Valid() {
-		return m
+	for _, k := range []string{domain.SettingKillSwitchModeAuto, domain.SettingKillSwitchMode} {
+		if m := domain.KillSwitchMode(s.setting(k)); m.Valid() {
+			return m
+		}
 	}
 	return domain.KillSwitchAlways
 }
@@ -1036,10 +1051,10 @@ func (s *Service) State(ctx context.Context) (domain.State, error) {
 
 	ksMode := s.KillSwitchMode()
 	ksBlocking := s.killStatus != nil && s.killStatus()
-	ksOn := ksBlocking
-	if ksMode == domain.KillSwitchOnDrop {
-		ksOn = s.setting(domain.SettingKillSwitch) == "true" // on and watching, blocking or not
-	}
+	// On is the user's choice; blocking says whether rules are in force (not
+	// in on_drop while the VPN works, nor briefly in always mode while
+	// restoring them).
+	ksOn := s.setting(domain.SettingKillSwitch) == "true" || (ksBlocking && ksMode == domain.KillSwitchAlways)
 
 	return domain.State{
 		Health:             s.Health(),

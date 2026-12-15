@@ -4,7 +4,7 @@ import { api } from '../lib/api'
 import { stateKey, useStateQuery } from '../lib/queries'
 import { Card, CardHeader, Badge, Stat, Skeleton, CapBadge, Toggle } from '../components/ui'
 import { ConfirmModal } from '../components/ConfirmModal'
-import { KILL_SWITCH_MODE_OPTIONS, KILL_SWITCH_SHORT, KillSwitchConfirmMessage, killSwitchStatus } from '../components/KillSwitchCopy'
+import { KILL_SWITCH_MODE_OPTIONS, KILL_SWITCH_SHORT, KillSwitchConfirmMessage, killSwitchAlarming, killSwitchStatus } from '../components/KillSwitchCopy'
 import { SplitDNSEditor } from '../components/SplitDNSEditor'
 import { useDaemon } from '../lib/useDaemon'
 import { BuildNotes } from '../components/BuildNotes'
@@ -129,7 +129,7 @@ export function Settings({ theme, onToggleTheme }: { theme: Theme; onToggleTheme
               <p role="status" className="px-4 py-2 text-xs text-warning">{s.kill_switch_notice}</p>
             )}
             {!killErr && killSwitchStatus(s) && (
-              <p role="status" className={`px-4 py-2 text-xs ${s.kill_switch_blocking ? 'text-danger' : 'text-muted'}`}>
+              <p role="status" className={`px-4 py-2 text-xs ${killSwitchAlarming(s) ? 'text-danger' : 'text-muted'}`}>
                 {killSwitchStatus(s)}
               </p>
             )}

@@ -45,11 +45,22 @@ export const KILL_SWITCH_MODE_OPTIONS: { value: KillSwitchMode; label: string; h
   },
 ]
 
-// killSwitchStatus: what an on_drop kill switch is doing right now (null
-// in always mode, where the toggle says it all).
+// killSwitchStatus: what an on kill switch is doing right now, when the
+// toggle doesn't say it all (null otherwise, and for daemons without modes).
 export function killSwitchStatus(s: Pick<State, 'kill_switch' | 'kill_switch_mode' | 'kill_switch_blocking'>): string | null {
-  if (!s.kill_switch || s.kill_switch_mode !== 'on_drop') return null
+  if (!s.kill_switch || !s.kill_switch_mode) return null
+  if (s.kill_switch_mode === 'always') {
+    return s.kill_switch_blocking
+      ? null
+      : 'Not blocking right now: RiftRoute is putting its rules back (no network yet, or another firewall reloaded them).'
+  }
   return s.kill_switch_blocking
     ? 'Blocking now: your VPN is down or not passing traffic. Apps reach the internet again once it’s back.'
     : 'Watching your VPN: nothing is blocked while it works.'
+}
+
+// killSwitchAlarming: the status is worth a warning color — on_drop blocking
+// (apps are cut off), or always mode not in force (apps could leak).
+export function killSwitchAlarming(s: Pick<State, 'kill_switch_mode' | 'kill_switch_blocking'>): boolean {
+  return s.kill_switch_mode === 'on_drop' ? !!s.kill_switch_blocking : !s.kill_switch_blocking
 }

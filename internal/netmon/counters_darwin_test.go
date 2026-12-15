@@ -46,11 +46,13 @@ func TestIfaceCountersLoopback(t *testing.T) {
 
 func TestRouteMsgMatters(t *testing.T) {
 	msg := func(typ byte, flags uint32) []byte {
-		b := make([]byte, 16)
+		b := make([]byte, unix.SizeofRtMsghdr)
 		b[3] = typ
 		b[8], b[9], b[10], b[11] = byte(flags), byte(flags>>8), byte(flags>>16), byte(flags>>24)
 		return b
 	}
+	refused := msg(unix.RTM_DELETE, unix.RTF_UP|unix.RTF_HOST|unix.RTF_STATIC)
+	refused[24] = byte(unix.EPERM) // rtm_errno
 	for _, c := range []struct {
 		name string
 		b    []byte
@@ -64,6 +66,8 @@ func TestRouteMsgMatters(t *testing.T) {
 		{"ARP entry", msg(unix.RTM_DELETE, unix.RTF_UP|unix.RTF_LLINFO), false},
 		{"someone's route get", msg(unix.RTM_GET, 0), false},
 		{"miss", msg(unix.RTM_MISS, 0), false},
+		{"refused request (any user can send these)", refused, false},
+		{"short route message: look anyway", msg(unix.RTM_DELETE, 0)[:16], true},
 		{"runt", []byte{1, 0}, false},
 	} {
 		if got := routeMsgMatters(c.b); got != c.want {
