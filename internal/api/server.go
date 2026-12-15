@@ -18,6 +18,7 @@ import (
 	"github.com/Amirhat/riftroute/internal/core"
 	"github.com/Amirhat/riftroute/internal/domain"
 	"github.com/Amirhat/riftroute/internal/killswitch"
+	"github.com/Amirhat/riftroute/internal/netmon"
 	"github.com/Amirhat/riftroute/internal/safety"
 	"github.com/Amirhat/riftroute/internal/splitdns"
 	"github.com/Amirhat/riftroute/internal/store"
@@ -44,15 +45,23 @@ type Server struct {
 
 	// killSwitch fences egress to the tunnel when enabled (nil disables the API).
 	killSwitch killswitch.Manager
-	// ksMu guards the kill switch's wanted state and the config last applied,
-	// which SyncKillSwitch compares against live state.
+	// ksMu guards the kill switch's wanted state and mode, and the config last
+	// applied, which SyncKillSwitch compares against live state.
 	ksMu   sync.Mutex
 	ksWant bool
+	ksMode domain.KillSwitchMode
 	ksLast killswitch.Config
 	// ksBlocked / ksStrikes track the kill switch's blocked-packet counter
 	// across syncs, to notice it cutting a VPN's own connection.
 	ksBlocked uint64
 	ksStrikes int
+	// ksEngaged: on_drop mode has loaded its rules (the VPN is down or
+	// stalled); ksWatch follows the main VPN's traffic for it.
+	ksEngaged bool
+	ksWatch   vpnWatch
+	// ksCounters reads an interface's rx/tx bytes; ksNow is the clock (tests).
+	ksCounters func(iface string) (rx, tx uint64, err error)
+	ksNow      func() time.Time
 	// splitDNS applies per-domain resolver selection (nil = no-op).
 	splitDNS splitdns.Manager
 	// setAutoApply flips the daemon's auto-apply gate at runtime (nil disables
@@ -78,8 +87,17 @@ type Server struct {
 // fake). It enables live auto-apply demos without touching real networking.
 func (s *Server) SetDebugVPN(fn func(up bool)) { s.debugVPN = fn }
 
-// SetKillSwitch installs the kill-switch manager (daemon wiring).
-func (s *Server) SetKillSwitch(m killswitch.Manager) { s.killSwitch = m }
+// SetKillSwitch installs the kill-switch manager (daemon wiring) and reports
+// its rules being in force in State.
+func (s *Server) SetKillSwitch(m killswitch.Manager) {
+	s.killSwitch = m
+	if s.svc != nil && m != nil {
+		s.svc.SetKillSwitchStatus(func() bool {
+			on, _ := m.Enabled(context.Background())
+			return on
+		})
+	}
+}
 
 // SetSplitDNS installs the split-DNS manager (daemon wiring).
 func (s *Server) SetSplitDNS(m splitdns.Manager) { s.splitDNS = m }
@@ -113,6 +131,7 @@ func NewServer(svc *core.Service, st *store.Store, proto *safety.Protocol, allow
 	}
 	s := &Server{
 		svc: svc, store: st, proto: proto, hub: NewHub(), allowUID: allowUID, version: version, log: logger,
+		ksMode: domain.KillSwitchAlways, ksCounters: netmon.IfaceCounters, ksNow: time.Now,
 	}
 	s.routes()
 	return s

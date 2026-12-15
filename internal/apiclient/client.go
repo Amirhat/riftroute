@@ -361,12 +361,17 @@ func (c *Client) Rollback(ctx context.Context, txID string) (domain.TxResult, er
 	return body.Result, err
 }
 
-// SetKillSwitch enables or disables the egress kill switch.
-func (c *Client) SetKillSwitch(ctx context.Context, enabled bool) (bool, error) {
+// SetKillSwitch turns the egress kill switch on or off, in mode (empty:
+// keep the current one), and reports whether it's on.
+func (c *Client) SetKillSwitch(ctx context.Context, enabled bool, mode domain.KillSwitchMode) (bool, error) {
 	var body struct {
 		KillSwitch bool `json:"kill_switch"`
 	}
-	err := c.do(ctx, http.MethodPost, "/killswitch", map[string]bool{"enabled": enabled}, &body)
+	req := struct {
+		Enabled bool                  `json:"enabled"`
+		Mode    domain.KillSwitchMode `json:"mode,omitempty"`
+	}{enabled, mode}
+	err := c.do(ctx, http.MethodPost, "/killswitch", req, &body)
 	return body.KillSwitch, err
 }
 

@@ -4,7 +4,7 @@ import { api } from '../lib/api'
 import { stateKey, useStateQuery } from '../lib/queries'
 import { Card, CardHeader, Badge, Skeleton, Toggle } from '../components/ui'
 import { ConfirmModal } from '../components/ConfirmModal'
-import { KILL_SWITCH_SHORT, KillSwitchConfirmMessage } from '../components/KillSwitchCopy'
+import { KILL_SWITCH_SHORT, KillSwitchConfirmMessage, killSwitchStatus } from '../components/KillSwitchCopy'
 import { BugReportModal } from '../components/BugReportModal'
 import { useDaemon } from '../lib/useDaemon'
 import { friendly } from '../lib/format'
@@ -143,7 +143,7 @@ export function Diagnostics() {
         <div className="divide-y divide-line">
           <ActionRow
             title="Kill switch"
-            desc={stateQ.data?.kill_switch_notice || KILL_SWITCH_SHORT}
+            desc={stateQ.data?.kill_switch_notice || (stateQ.data && killSwitchStatus(stateQ.data)) || KILL_SWITCH_SHORT}
             control={
               <Toggle
                 on={killOn}

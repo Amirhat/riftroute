@@ -89,3 +89,19 @@ func TestDomainHostsNormalizesWildcards(t *testing.T) {
 		t.Fatalf("DomainHosts = %v, want [example.com]", hosts)
 	}
 }
+
+// MainVPN is the VPN carrying the catch-all, never just any up utun: macOS
+// keeps system utuns up whether or not a VPN is connected.
+func TestMainVPNIgnoresSystemUtuns(t *testing.T) {
+	prov := fake.New()
+	svc := New(prov, nil, "test")
+	ctx := context.Background()
+	prov.SetTunnelIface("utun0", "fd00::1", true)
+	if got := svc.MainVPN(ctx); got != "utun3" {
+		t.Fatalf("VPN up: MainVPN = %q, want utun3", got)
+	}
+	prov.SetVPN(false)
+	if got := svc.MainVPN(ctx); got != "" {
+		t.Fatalf("VPN down, system utun up: MainVPN = %q, want none", got)
+	}
+}

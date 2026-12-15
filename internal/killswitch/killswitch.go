@@ -171,6 +171,10 @@ type Status struct {
 type Manager interface {
 	Enable(ctx context.Context, cfg Config) error
 	Disable(ctx context.Context) error
+	// Standby keeps the kill switch ready but blocking nothing (on_drop mode
+	// while the VPN works): on macOS still hooked into pf.conf, so blocking
+	// again is a single anchor load, never a pf.conf rewrite mid-drop.
+	Standby(ctx context.Context) error
 	// Enabled reports whether the kill switch is actually in force.
 	Enabled(ctx context.Context) (bool, error)
 	Status(ctx context.Context) Status
@@ -413,6 +417,22 @@ func (m *realManager) Disable(ctx context.Context) error {
 	}
 }
 
+func (m *realManager) Standby(ctx context.Context) error {
+	defer m.invalidate()
+	switch m.backend {
+	case "nftables":
+		return m.Disable(ctx) // nothing to keep: loading the table is one call
+	case "pf":
+		if err := m.ensureHook(ctx); err != nil {
+			return err
+		}
+		_, err := run(ctx, "pfctl", "-a", pfAnchor, "-F", "all")
+		return err
+	default:
+		return nil
+	}
+}
+
 func (m *realManager) Blocked(ctx context.Context) (uint64, error) {
 	switch m.backend {
 	case "pf":
@@ -625,6 +645,7 @@ func runStdin(ctx context.Context, stdin, name string, args ...string) error {
 type Fake struct {
 	mu      sync.Mutex
 	on      bool
+	standby bool
 	last    Config
 	Enables int // how many times Enable ran (re-syncs included)
 	// BlockedPackets is what Blocked reports; reloading rules resets it, as
@@ -642,7 +663,7 @@ func (f *Fake) Enable(_ context.Context, cfg Config) error {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.on, f.last = true, cfg
+	f.on, f.standby, f.last = true, false, cfg
 	f.Enables++
 	f.BlockedPackets = f.BlockAfterEnable
 	return nil
@@ -651,8 +672,23 @@ func (f *Fake) Enable(_ context.Context, cfg Config) error {
 func (f *Fake) Disable(_ context.Context) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.on = false
+	f.on, f.standby = false, false
 	return nil
+}
+
+func (f *Fake) Standby(_ context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.on, f.standby = false, true
+	f.BlockedPackets = 0
+	return nil
+}
+
+// InStandby reports whether the last call left it ready but not blocking.
+func (f *Fake) InStandby() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.standby
 }
 
 func (f *Fake) Enabled(_ context.Context) (bool, error) {

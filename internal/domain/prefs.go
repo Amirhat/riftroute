@@ -37,8 +37,28 @@ func (l TelemetryLevel) Valid() bool {
 	return l == TelemetryFull || l == TelemetryBasic || l == TelemetryOff
 }
 
-// SettingKillSwitchNotice is the settings key holding State.KillSwitchNotice.
-const SettingKillSwitchNotice = "kill_switch_notice"
+// Settings keys for the kill switch: the user's on/off choice ("true" /
+// "false"), its mode, and State.KillSwitchNotice.
+const (
+	SettingKillSwitch       = "kill_switch"
+	SettingKillSwitchMode   = "kill_switch_mode"
+	SettingKillSwitchNotice = "kill_switch_notice"
+)
+
+// KillSwitchMode is when the kill switch blocks.
+type KillSwitchMode string
+
+const (
+	// KillSwitchAlways blocks whenever it's on (the default).
+	KillSwitchAlways KillSwitchMode = "always"
+	// KillSwitchOnDrop blocks only while the main VPN is down or its traffic
+	// has stalled, so a VPN whose own connection runs as the user (with its
+	// own firewall off) is never cut while it works.
+	KillSwitchOnDrop KillSwitchMode = "on_drop"
+)
+
+// Valid reports whether m is a known mode.
+func (m KillSwitchMode) Valid() bool { return m == KillSwitchAlways || m == KillSwitchOnDrop }
 
 // Preferences are the user's choices about what RiftRoute does over the
 // network on its own. Each is one switch away from off.

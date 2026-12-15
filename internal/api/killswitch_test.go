@@ -186,18 +186,27 @@ func postStatus(t *testing.T, url, body string) int {
 
 // Seen live: Windscribe in WireGuard mode sends its tunnel from the user's
 // account, so the user-scoped block cut the VPN and with it everything.
-// Turning it on while that happens must be refused, not left cutting.
-func TestKillSwitchRefusesToCutAConnectedVPN(t *testing.T) {
+// Turning it on while that happens must never leave it cutting — nor leave
+// the user unguarded: it watches the VPN instead (on_drop) and says why.
+func TestKillSwitchFallsBackToOnDropRatherThanCutAConnectedVPN(t *testing.T) {
 	ks := &killswitch.Fake{BlockAfterEnable: 979} // the VPN's own packets hit the block
 	srv, ts, _ := newKillSwitchServer(t, ks)
-	if code := postStatus(t, ts.URL+"/killswitch", `{"enabled":true}`); code != http.StatusConflict {
-		t.Fatalf("status %d, want 409", code)
+	ctx := context.Background()
+	if code := postStatus(t, ts.URL+"/killswitch", `{"enabled":true}`); code != http.StatusOK {
+		t.Fatalf("status %d, want 200", code)
 	}
-	if on, _ := ks.Enabled(context.Background()); on {
-		t.Fatal("the kill switch must be rolled back")
+	if on, _ := ks.Enabled(ctx); on || !ks.InStandby() {
+		t.Fatalf("the block must be lifted (blocking=%v standby=%v)", on, ks.InStandby())
 	}
-	if v, _, _ := srv.store.GetSetting(killSwitchKey); v == "true" {
-		t.Fatal("a refused kill switch must not be saved as on")
+	st, _ := srv.svc.State(ctx)
+	if !st.KillSwitch || st.KillSwitchMode != domain.KillSwitchOnDrop || st.KillSwitchBlocking {
+		t.Fatalf("want on, on_drop, not blocking; got on=%v mode=%q blocking=%v", st.KillSwitch, st.KillSwitchMode, st.KillSwitchBlocking)
+	}
+	if !strings.Contains(st.KillSwitchNotice, "only when the VPN drops") {
+		t.Fatalf("notice = %q", st.KillSwitchNotice)
+	}
+	if v, _, _ := srv.store.GetSetting(killSwitchKey); v != "true" {
+		t.Fatal("it is still on, and must say so after a restart")
 	}
 }
 
@@ -213,7 +222,7 @@ func TestKillSwitchStaysOnWhenTheVPNIsUnaffected(t *testing.T) {
 }
 
 // Later on (the user switched their VPN's protocol), sustained blocking while
-// a tunnel is up makes the kill switch give way — and say why.
+// the VPN is up makes always mode give way to on_drop — and say why.
 func TestKillSwitchGivesWayWhenItStartsCuttingTheVPN(t *testing.T) {
 	ks := &killswitch.Fake{}
 	srv, ts, _ := newKillSwitchServer(t, ks)
@@ -223,16 +232,19 @@ func TestKillSwitchGivesWayWhenItStartsCuttingTheVPN(t *testing.T) {
 	ks.BlockedPackets = 5
 	srv.SyncKillSwitch(ctx) // strike 1
 	if on, _ := ks.Enabled(ctx); !on {
-		t.Fatal("one strike must not turn it off")
+		t.Fatal("one strike must not lift it")
 	}
 	ks.BlockedPackets = 40
 	srv.SyncKillSwitch(ctx) // strike 2
 	if on, _ := ks.Enabled(ctx); on {
-		t.Fatal("sustained blocking with a tunnel up must turn it off")
+		t.Fatal("sustained blocking with the VPN up must lift the block")
 	}
 	st, err := srv.svc.State(ctx)
-	if err != nil || !strings.Contains(st.KillSwitchNotice, "your VPN's own connection") {
+	if err != nil || !strings.Contains(st.KillSwitchNotice, "Your VPN's own connection") {
 		t.Fatalf("notice = %q (err %v)", st.KillSwitchNotice, err)
+	}
+	if !st.KillSwitch || st.KillSwitchMode != domain.KillSwitchOnDrop {
+		t.Fatalf("it must stay on, watching the VPN: on=%v mode=%q", st.KillSwitch, st.KillSwitchMode)
 	}
 	evs, _ := srv.store.ListAudit(time.Time{}, 10)
 	if len(evs) == 0 || evs[0].Action != "killswitch" {

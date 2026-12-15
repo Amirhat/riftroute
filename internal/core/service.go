@@ -961,6 +961,25 @@ func (s *Service) resolveVPN(ctx context.Context, fam domain.Family) (netip.Addr
 	return netip.Addr{}, ""
 }
 
+// MainVPN names the interface carrying the main VPN's catch-all (IPv4, else
+// IPv6), or "" when no VPN carries this machine's internet traffic. Being up
+// isn't enough: macOS always has system utuns up.
+func (s *Service) MainVPN(ctx context.Context) string {
+	if _, ifn := s.resolveVPN(ctx, domain.FamilyV4); ifn != "" {
+		return ifn
+	}
+	_, ifn := s.resolveVPN(ctx, domain.FamilyV6)
+	return ifn
+}
+
+// KillSwitchMode is the saved kill switch mode (always when unset or unknown).
+func (s *Service) KillSwitchMode() domain.KillSwitchMode {
+	if m := domain.KillSwitchMode(s.setting(domain.SettingKillSwitchMode)); m.Valid() {
+		return m
+	}
+	return domain.KillSwitchAlways
+}
+
 // State assembles the full aggregate state for the dashboard/status (spec §11).
 func (s *Service) State(ctx context.Context) (domain.State, error) {
 	ifaces, err := s.prov.Interfaces(ctx)
@@ -1015,26 +1034,35 @@ func (s *Service) State(ctx context.Context) (domain.State, error) {
 		}
 	}
 
+	ksMode := s.KillSwitchMode()
+	ksBlocking := s.killStatus != nil && s.killStatus()
+	ksOn := ksBlocking
+	if ksMode == domain.KillSwitchOnDrop {
+		ksOn = s.setting(domain.SettingKillSwitch) == "true" // on and watching, blocking or not
+	}
+
 	return domain.State{
-		Health:            s.Health(),
-		Capabilities:      s.prov.Capabilities(),
-		VPN:               domain.VPNStatus{Active: len(vpnUp) > 0, Interfaces: vpnUp},
-		Interfaces:        ifaces,
-		Defaults:          defaults,
-		DNS:               dns,
-		Profiles:          profs,
-		Drift:             drift,
-		ManagedRouteCount: managed,
-		ManagedRuleCount:  managedRules,
-		AutoApply:         s.autoApply.Load(),
-		KillSwitch:        s.killStatus != nil && s.killStatus(),
-		Preferences:       s.Preferences(),
-		Update:            s.updateSnapshot(),
-		KillSwitchNotice:  s.setting(domain.SettingKillSwitchNotice),
-		TelemetryNotice:   s.telemetryNotice != nil && s.telemetryNotice(),
-		Tailscale:         tsStatus(ts, hasTS),
-		Tunnels:           tunnels,
-		GeneratedAt:       s.now(),
+		Health:             s.Health(),
+		Capabilities:       s.prov.Capabilities(),
+		VPN:                domain.VPNStatus{Active: len(vpnUp) > 0, Interfaces: vpnUp},
+		Interfaces:         ifaces,
+		Defaults:           defaults,
+		DNS:                dns,
+		Profiles:           profs,
+		Drift:              drift,
+		ManagedRouteCount:  managed,
+		ManagedRuleCount:   managedRules,
+		AutoApply:          s.autoApply.Load(),
+		KillSwitch:         ksOn,
+		KillSwitchMode:     ksMode,
+		KillSwitchBlocking: ksBlocking,
+		Preferences:        s.Preferences(),
+		Update:             s.updateSnapshot(),
+		KillSwitchNotice:   s.setting(domain.SettingKillSwitchNotice),
+		TelemetryNotice:    s.telemetryNotice != nil && s.telemetryNotice(),
+		Tailscale:          tsStatus(ts, hasTS),
+		Tunnels:            tunnels,
+		GeneratedAt:        s.now(),
 	}, nil
 }
 

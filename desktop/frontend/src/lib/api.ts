@@ -97,6 +97,7 @@ import type {
   TunnelSpec,
   TunnelProfileFile,
   TunnelResult,
+  KillSwitchMode,
 } from '../types'
 
 export const api = {
@@ -119,7 +120,8 @@ export const api = {
   restoreSnapshot: (id: string) => RestoreSnapshot(id) as unknown as Promise<ConfigImportResult>,
   doctor: () => GetDoctor() as unknown as Promise<DoctorReport>,
   leaks: () => GetLeaks() as unknown as Promise<Leak[]>,
-  setKillSwitch: (enabled: boolean) => SetKillSwitch(enabled) as Promise<boolean>,
+  // mode '' keeps the current one.
+  setKillSwitch: (enabled: boolean, mode: KillSwitchMode | '' = '') => SetKillSwitch(enabled, mode) as Promise<boolean>,
   setAutoApply: (enabled: boolean) => SetAutoApply(enabled) as Promise<boolean>,
   plan: () => PlanPreview() as unknown as Promise<Plan>,
   apply: (yes: boolean, confirmTimeoutSec: number) => Apply(yes, confirmTimeoutSec) as unknown as Promise<ApplyResult>,

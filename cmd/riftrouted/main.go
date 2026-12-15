@@ -324,10 +324,6 @@ func run() error {
 	svc.SetTunnels(tunnels.Inputs, tunnels.List)
 	svc.SetTunnelEngine(launcher.Engine)
 	srv.SetTunnels(tunnels)
-	svc.SetKillSwitchStatus(func() bool {
-		on, _ := ks.Enabled(context.Background())
-		return on
-	})
 	srv.InitKillSwitch(context.Background())
 	svc.OnDNSFailure(func() { counts.Inc(telemetry.KeyDNSFailures) })
 
@@ -689,16 +685,33 @@ func run() error {
 		}
 	})
 	// Kill switch re-sync: follow VPNs onto new interfaces and the bypass set
-	// as profiles change (no-op while the kill switch is off).
+	// as profiles change, and (on_drop mode) block the moment the VPN's
+	// routes vanish — routing-socket events wake it at once, the tick is the
+	// fallback and reads the counters. No-op while the kill switch is off.
 	go supervise(ctx, logger, "killswitch-sync", func(c context.Context) {
 		t := time.NewTicker(3 * time.Second)
 		defer t.Stop()
+		changes := netmon.RouteChanges(c)
 		for {
 			select {
 			case <-c.Done():
 				return
 			case <-t.C:
 				srv.SyncKillSwitch(c)
+			case _, ok := <-changes:
+				if !ok {
+					changes = nil // the socket failed: the tick carries on
+					continue
+				}
+				srv.KickKillSwitch(c)
+				// A VPN going down is a burst (routes, addresses, link): look
+				// once more after it settles, at most every 250ms.
+				time.Sleep(250 * time.Millisecond)
+				select {
+				case <-changes:
+					srv.KickKillSwitch(c)
+				default:
+				}
 			}
 		}
 	})

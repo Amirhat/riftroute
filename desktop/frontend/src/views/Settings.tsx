@@ -4,14 +4,14 @@ import { api } from '../lib/api'
 import { stateKey, useStateQuery } from '../lib/queries'
 import { Card, CardHeader, Badge, Stat, Skeleton, CapBadge, Toggle } from '../components/ui'
 import { ConfirmModal } from '../components/ConfirmModal'
-import { KILL_SWITCH_SHORT, KillSwitchConfirmMessage } from '../components/KillSwitchCopy'
+import { KILL_SWITCH_MODE_OPTIONS, KILL_SWITCH_SHORT, KillSwitchConfirmMessage, killSwitchStatus } from '../components/KillSwitchCopy'
 import { SplitDNSEditor } from '../components/SplitDNSEditor'
 import { useDaemon } from '../lib/useDaemon'
 import { BuildNotes } from '../components/BuildNotes'
 import { AppUpdateSection, useAppUpdate } from '../components/AppUpdate'
 import { TELEMETRY_NEVER, TelemetryReportModal, TelemetrySchedule } from '../components/Telemetry'
 import { fmtBuildMeta, fmtUptime, friendly } from '../lib/format'
-import type { Preferences, TelemetryLevel, UpdateMode, UpdateStatus } from '../types'
+import type { KillSwitchMode, Preferences, TelemetryLevel, UpdateMode, UpdateStatus } from '../types'
 
 type Theme = 'dark' | 'light'
 
@@ -36,11 +36,11 @@ export function Settings({ theme, onToggleTheme }: { theme: Theme; onToggleTheme
   const [busyToggle, setBusyToggle] = useState(false)
 
   const [killErr, setKillErr] = useState<string | null>(null)
-  async function setKill(enabled: boolean) {
+  async function setKill(enabled: boolean, mode: KillSwitchMode | '' = '') {
     setBusyToggle(true)
     setKillErr(null)
     try {
-      await api.setKillSwitch(enabled)
+      await api.setKillSwitch(enabled, mode)
     } catch (e) {
       setKillErr(friendly(e, 'kill switch change failed'))
     } finally {
@@ -115,9 +115,23 @@ export function Settings({ theme, onToggleTheme }: { theme: Theme; onToggleTheme
                 onClick={() => (killOn ? void setKill(false) : setConfirmKill(true))}
               />
             </div>
+            {s.kill_switch_mode && (
+              <ChoiceList
+                name="Kill switch mode"
+                value={s.kill_switch_mode}
+                options={KILL_SWITCH_MODE_OPTIONS}
+                disabled={busyToggle}
+                onChange={(m) => void setKill(killOn, m)}
+              />
+            )}
             {killErr && <p className="px-4 py-2 text-xs text-danger">{killErr}</p>}
             {!killErr && s.kill_switch_notice && (
               <p role="status" className="px-4 py-2 text-xs text-warning">{s.kill_switch_notice}</p>
+            )}
+            {!killErr && killSwitchStatus(s) && (
+              <p role="status" className={`px-4 py-2 text-xs ${s.kill_switch_blocking ? 'text-danger' : 'text-muted'}`}>
+                {killSwitchStatus(s)}
+              </p>
             )}
           </div>
         )}
