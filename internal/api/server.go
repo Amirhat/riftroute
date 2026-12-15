@@ -59,6 +59,9 @@ type Server struct {
 	// stalled); ksWatch follows the main VPN's traffic for it.
 	ksEngaged bool
 	ksWatch   vpnWatch
+	// ksBlockFailing: on_drop should be blocking but loading the rules
+	// failed; a notice says so until it succeeds or the VPN is back.
+	ksBlockFailing bool
 	// ksCounters reads an interface's rx/tx bytes; ksNow is the clock (tests).
 	ksCounters func(iface string) (rx, tx uint64, err error)
 	ksNow      func() time.Time

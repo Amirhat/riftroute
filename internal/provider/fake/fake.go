@@ -393,6 +393,14 @@ func (p *Provider) SetPhysGateway(fam domain.Family, gw netip.Addr, iface string
 	p.physGW[fam], p.physIface = gw, iface
 }
 
+// ClearPhysGateway removes the physical gateway of a family — e.g. an
+// IPv6-only network (tests).
+func (p *Provider) ClearPhysGateway(fam domain.Family) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.physGW, fam)
+}
+
 // SetDNS replaces the resolvers DNSConfig reports (tests).
 func (p *Provider) SetDNS(servers ...string) {
 	p.mu.Lock()

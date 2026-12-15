@@ -690,6 +690,7 @@ type Fake struct {
 	BlockedPackets   uint64
 	BlockedV6        uint64
 	BlockAfterEnable uint64
+	EnableErr        error // Enable fails with it (tests: pfctl refusing a load)
 }
 
 func (f *Fake) Backend() string { return "fake" }
@@ -700,6 +701,9 @@ func (f *Fake) Enable(_ context.Context, cfg Config) error {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.EnableErr != nil {
+		return f.EnableErr
+	}
 	f.on, f.standby, f.last = true, false, cfg
 	f.Enables++
 	f.BlockedPackets, f.BlockedV6 = f.BlockAfterEnable, 0

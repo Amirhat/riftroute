@@ -128,7 +128,7 @@ export function Settings({ theme, onToggleTheme }: { theme: Theme; onToggleTheme
             {!killErr && s.kill_switch_notice && (
               <p role="status" className="px-4 py-2 text-xs text-warning">{s.kill_switch_notice}</p>
             )}
-            {!killErr && killSwitchStatus(s) && (
+            {!killErr && !s.kill_switch_notice && killSwitchStatus(s) && (
               <p role="status" className={`px-4 py-2 text-xs ${killSwitchAlarming(s) ? 'text-danger' : 'text-muted'}`}>
                 {killSwitchStatus(s)}
               </p>

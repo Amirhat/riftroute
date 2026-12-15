@@ -255,6 +255,21 @@ func TestKillSwitchKeepsBlockingWhileTheVPNWorks(t *testing.T) {
 	}
 }
 
+// Panic ends an automatic fallback too: off shows the user's own mode, and
+// the next "on" uses it.
+func TestPanicEndsAnAutomaticFallback(t *testing.T) {
+	ks := &killswitch.Fake{BlockAfterEnable: 979}
+	srv, ts, _ := newKillSwitchServer(t, ks)
+	ctx := context.Background()
+	post(t, ts.URL+"/killswitch", `{"enabled":true}`)
+	if err := srv.disableKillSwitch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := srv.svc.State(ctx); st.KillSwitch || st.KillSwitchMode != domain.KillSwitchAlways {
+		t.Fatalf("after panic: on=%v mode=%q, want off and the user's always", st.KillSwitch, st.KillSwitchMode)
+	}
+}
+
 // A fallback to on_drop lasts until a restart: the daemon tries blocking all
 // the time again, so one misjudgement never weakens it for good.
 func TestKillSwitchRestartEndsAnAutomaticFallback(t *testing.T) {

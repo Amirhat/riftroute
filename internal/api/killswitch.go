@@ -43,6 +43,11 @@ const killSwitchKey = domain.SettingKillSwitch
 // its counters to see whether it cut the VPN's own connection.
 var ksCheckDelay = 2 * time.Second
 
+// ksBlockFailedNotice is shown while on_drop should be blocking but can't
+// load its rules: State would otherwise say it is only watching.
+const ksBlockFailedNotice = "The kill switch couldn't block your apps after your VPN went down and keeps " +
+	"retrying: until it succeeds, apps can reach the internet outside the VPN."
+
 // ksOnDropNotice is shown when always-mode blocking had to give way to the
 // VPN: the kill switch stays on, blocking only when the VPN drops.
 const ksOnDropNotice = "Your VPN's own connection runs as your user account (for example Windscribe in " +
@@ -53,13 +58,14 @@ const ksOnDropNotice = "Your VPN's own connection runs as your user account (for
 // vpnBlocked is what the kill switch refused in the families the main VPN
 // carries: there apps go through the tunnel, so blocked traffic is the VPN's
 // own. IPv6 refused while the VPN carries only IPv4 is apps leaking — the
-// kill switch doing its job, never a reason to let go.
+// kill switch doing its job, never a reason to let go — unless the network
+// has no IPv4 path (IPv6-only, NAT64): then the VPN's own connection is IPv6.
 func (s *Server) vpnBlocked(ctx context.Context) (uint64, error) {
 	v4, v6, err := s.killSwitch.Blocked(ctx)
 	if err != nil {
 		return 0, err
 	}
-	if s.svc.MainVPNCarriesV6(ctx) {
+	if _, _, noV4 := s.svc.Provider().DefaultGateway(ctx, domain.FamilyV4); noV4 != nil || s.svc.MainVPNCarriesV6(ctx) {
 		v4 += v6
 	}
 	return v4, nil
@@ -205,6 +211,7 @@ func (s *Server) handleKillSwitch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setKillSwitchNotice("") // an explicit choice clears the last notice
+	s.ksBlockFailing = false
 	var err error
 	switch {
 	case !req.Enabled:
@@ -401,8 +408,18 @@ func (s *Server) syncOnDrop(ctx context.Context, periodic bool) {
 		return
 	}
 	s.ksEngaged, s.ksLast = false, killswitch.Config{}
-	s.audit("lifted", "the VPN is back ("+vpn+")")
+	s.clearBlockFailing()
+	s.audit("lifted", "the VPN is up ("+vpn+")")
 	s.log.Info("kill switch: VPN back, block lifted", "vpn", vpn)
+}
+
+// clearBlockFailing drops the "couldn't block" notice once that's over.
+// Caller holds ksMu.
+func (s *Server) clearBlockFailing() {
+	if s.ksBlockFailing {
+		s.ksBlockFailing = false
+		s.setKillSwitchNotice("")
+	}
 }
 
 // engageOnDrop loads (or follows) the block. Caller holds ksMu.
@@ -416,8 +433,14 @@ func (s *Server) engageOnDrop(ctx context.Context, vpn string) {
 	}
 	if err := s.killSwitch.Enable(ctx, cfg); err != nil {
 		s.log.Warn("kill switch: blocking failed; retrying", "err", err)
+		if !s.ksBlockFailing {
+			s.ksBlockFailing = true
+			s.setKillSwitchNotice(ksBlockFailedNotice)
+			s.audit("failed", "couldn't block: "+err.Error())
+		}
 		return
 	}
+	s.clearBlockFailing()
 	if !s.ksEngaged {
 		why := "the VPN dropped"
 		if vpn != "" {
@@ -513,5 +536,8 @@ func (s *Server) disableKillSwitch(ctx context.Context) error {
 	defer s.ksMu.Unlock()
 	s.ksWant, s.ksEngaged, s.ksWatch = false, false, vpnWatch{}
 	s.persistKillSwitch(false)
+	s.setSetting(domain.SettingKillSwitchModeAuto, "") // back to the user's own mode
+	s.ksMode = s.svc.KillSwitchMode()
+	s.clearBlockFailing()
 	return s.killSwitch.Disable(ctx)
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -24,7 +25,9 @@ func killswitchCmd() *cobra.Command {
 			"           VPN whose own connection runs as your user (Windscribe in WireGuard mode)\n" +
 			"           with that VPN's firewall off: nothing is blocked while it works. It reacts\n" +
 			"           to the VPN's routes vanishing at once, but only while the RiftRoute\n" +
-			"           service runs.",
+			"           service runs. While the VPN is up it doesn't stop IPv6 or apps going\n" +
+			"           around it. While it blocks, such a VPN reconnects only on a standard\n" +
+			"           VPN port: pick UDP 1194 or 51820 in the VPN app.",
 	}
 	cmd.AddCommand(
 		killswitchToggleCmd("on", true),
@@ -49,6 +52,18 @@ func killswitchToggleCmd(use string, on bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if m != "" {
+				// A service from before modes ignores the mode and would
+				// block all the time: refuse before changing anything.
+				st, err := client().State(cmd.Context())
+				if err != nil {
+					return err
+				}
+				if st.KillSwitchMode == "" {
+					return errors.New("the RiftRoute service predates kill switch modes and would ignore --mode; " +
+						"update it first (sudo riftroute daemon install), or leave --mode out")
+				}
+			}
 			if _, err := client().SetKillSwitch(cmd.Context(), on, m); err != nil {
 				return err
 			}
@@ -59,10 +74,6 @@ func killswitchToggleCmd(use string, on bool) *cobra.Command {
 			fmt.Fprintln(cmd.OutOrStdout(), killSwitchLine(st))
 			if st.KillSwitchNotice != "" {
 				fmt.Fprintln(cmd.OutOrStdout(), st.KillSwitchNotice)
-			}
-			if m != "" && st.KillSwitchMode == "" {
-				fmt.Fprintln(cmd.ErrOrStderr(), "warning: the RiftRoute service predates kill switch modes and ignored --mode "+
-					"(it blocks all the time); update it: sudo riftroute daemon install")
 			}
 			return nil
 		},

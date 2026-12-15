@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -215,6 +217,48 @@ func TestOnDropTurningBackOnForgetsAnOldStall(t *testing.T) {
 	}
 	if stalls != 1 {
 		t.Fatalf("History has %d blocking entries, want the one real stall", stalls)
+	}
+}
+
+// A block that fails to load must say so: State would otherwise report the
+// kill switch as only watching while apps leak.
+func TestOnDropSaysSoWhenItCannotBlock(t *testing.T) {
+	r := newOnDrop(t)
+	ctx := context.Background()
+	r.ks.EnableErr = errors.New("pfctl: DIOCADDRULE: Invalid argument")
+	r.prov.SetVPN(false)
+	r.srv.KickKillSwitch(ctx)
+	r.srv.SyncKillSwitch(ctx)
+	st, _ := r.srv.svc.State(ctx)
+	if st.KillSwitchBlocking || !strings.Contains(st.KillSwitchNotice, "couldn't block") {
+		t.Fatalf("failing to block hidden: blocking=%v notice=%q", st.KillSwitchBlocking, st.KillSwitchNotice)
+	}
+	r.ks.EnableErr = nil
+	r.srv.SyncKillSwitch(ctx) // the retry succeeds
+	st, _ = r.srv.svc.State(ctx)
+	if !st.KillSwitchBlocking || st.KillSwitchNotice != "" {
+		t.Fatalf("after the retry: blocking=%v notice=%q", st.KillSwitchBlocking, st.KillSwitchNotice)
+	}
+}
+
+// On an IPv6-only network (NAT64) a VPN carrying only IPv4 still sends its
+// own connection over IPv6: blocked IPv6 there is the VPN's, so a stall
+// block must give way to its reconnection.
+func TestOnDropYieldsToAnIPv6TransportOnAnIPv6OnlyNetwork(t *testing.T) {
+	r := newOnDrop(t)
+	r.prov.ClearPhysGateway(domain.FamilyV4)
+	r.tick(time.Second, 0, 0)
+	for range 8 {
+		r.tick(3*time.Second, 0, 2000)
+	}
+	if !r.blocking(t) {
+		t.Fatal("setup: the VPN stalled, must block")
+	}
+	r.ks.BlockedV6 = 40 // its handshakes over IPv6 hit the block
+	r.tick(3*time.Second, 0, 2000)
+	r.tick(3*time.Second, 0, 2000)
+	if r.blocking(t) {
+		t.Fatal("a stall block kept cutting the VPN's own IPv6 reconnection")
 	}
 }
 

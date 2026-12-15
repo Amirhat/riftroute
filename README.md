@@ -661,9 +661,12 @@ must reach its own servers or API on other ports first may need the kill switch
 turned off to reconnect (VPNs running as administrator, such as macOS IKEv2,
 aren't affected); it judges the VPN by its IPv4 catch-all, so it doesn't stop
 IPv6 or apps going around a VPN that is up; and a VPN that routes through its
-own routing table (Linux wg-quick, a Tailscale exit node) has no main-table
-catch-all, so it always reads as down and this mode blocks all the time — use
-"always" there. A stall block that
+own routing table (Linux wg-quick, a Tailscale exit node), or that doesn't take
+all traffic (WireGuard with split AllowedIPs such as "exclude private IPs"), has
+no main-table catch-all, so it always reads as down and this mode blocks all the
+time — use "always" there. For a VPN whose own connection runs as your user,
+pick a standard VPN port in its app (UDP 1194 or 51820), so it can reconnect
+while this mode blocks. A stall block that
 catches the VPN's own reconnection is lifted (the VPN's routes are still in
 place, so apps can't leak); a real drop's block never is.
 
