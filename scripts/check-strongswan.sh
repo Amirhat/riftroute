@@ -38,8 +38,10 @@ for a in arm64 x86_64 universal; do
   done
   ls "${l}"/strongswan/*.patch >/dev/null 2>&1 || fail "${l}/strongswan has no patch"
 done
-lipo "${DIR}/universal/charon-cmd" -verify_arch arm64 x86_64
-lipo "${DIR}/universal/charon" -verify_arch arm64 x86_64
+lipo "${DIR}/universal/charon-cmd" -verify_arch arm64
+lipo "${DIR}/universal/charon-cmd" -verify_arch x86_64
+lipo "${DIR}/universal/charon" -verify_arch arm64
+lipo "${DIR}/universal/charon" -verify_arch x86_64
 native=$(uname -m)
 out=$(env -i PATH=/usr/bin:/bin OPENSSL_CONF=/dev/null STRONGSWAN_CONF=/dev/null "${DIR}/${native}/charon-cmd" --version 2>&1 || true)
 echo "$out"

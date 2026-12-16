@@ -55,6 +55,9 @@ build_universal() {
   lipo -create -output "$out" "${tmp}/arm64" "${tmp}/amd64"
   rm -rf "$tmp"
 }
+# Xcode 27's lipo checks one arch per -verify_arch call: ask for each.
+universal() { lipo "$1" -verify_arch arm64 && lipo "$1" -verify_arch x86_64; }
+
 build_universal "${ROOT}/cmd/riftroute"  "${BINDIR}/riftroute"
 build_universal "${ROOT}/cmd/riftrouted" "${BINDIR}/riftrouted"
 
@@ -74,7 +77,7 @@ have_licenses() {
 }
 if [ -f "$OPENVPN_BIN" ] && have_licenses "$OPENVPN_LICENSES"; then
   echo "bundling openvpn from ${OPENVPN_BIN}, with ${OPENVPN_LICENSES}"
-  lipo "$OPENVPN_BIN" -verify_arch arm64 x86_64 || {
+  universal "$OPENVPN_BIN" || {
     echo "${OPENVPN_BIN} must be universal (arm64 + x86_64)" >&2; exit 1; }
   cp "$OPENVPN_BIN" "${BINDIR}/openvpn"
   chmod 755 "${BINDIR}/openvpn"
@@ -106,12 +109,12 @@ have_charon_licenses() {
 }
 if [ -f "$CHARON_BIN" ] && have_charon_licenses "$CHARON_LICENSES"; then
   echo "bundling charon-cmd from ${CHARON_BIN}, with ${CHARON_LICENSES}"
-  lipo "$CHARON_BIN" -verify_arch arm64 x86_64 || {
+  universal "$CHARON_BIN" || {
     echo "${CHARON_BIN} must be universal (arm64 + x86_64)" >&2; exit 1; }
   cp "$CHARON_BIN" "${BINDIR}/charon-cmd"
   chmod 755 "${BINDIR}/charon-cmd"
   if [ -f "$CHARON_DAEMON_BIN" ]; then
-    lipo "$CHARON_DAEMON_BIN" -verify_arch arm64 x86_64 || {
+    universal "$CHARON_DAEMON_BIN" || {
       echo "${CHARON_DAEMON_BIN} must be universal (arm64 + x86_64)" >&2; exit 1; }
     cp "$CHARON_DAEMON_BIN" "${BINDIR}/charon"
     chmod 755 "${BINDIR}/charon"
