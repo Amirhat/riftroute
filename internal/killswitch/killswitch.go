@@ -43,6 +43,7 @@ import (
 	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -496,9 +497,9 @@ func ParseNftBlocked(out string) (v4, v6 uint64) {
 	return v4, v6
 }
 
+// atou reads a counter the regexp matched as digits; one past uint64 saturates.
 func atou(s string) uint64 {
-	var v uint64
-	fmt.Sscan(s, &v)
+	v, _ := strconv.ParseUint(s, 10, 64)
 	return v
 }
 
