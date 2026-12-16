@@ -95,12 +95,13 @@ func TestL2TPConnects(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "IPsec down", func() bool { c, _ := h.ipsec.Conns(); return len(c) == 0 })
-	h.harness.mu.Lock()
-	n := len(h.ifaces)
-	h.harness.mu.Unlock()
-	if n != 0 {
-		t.Errorf("the TUN stayed: %d interfaces", n)
-	}
+	// The TUN closes on its own goroutine once the session ends (pump), so
+	// it may go just after IPsec does.
+	waitFor(t, "the TUN to go", func() bool {
+		h.harness.mu.Lock()
+		defer h.harness.mu.Unlock()
+		return len(h.ifaces) == 0
+	})
 }
 
 // A login that has never worked, rejected: failed at once, tried once (#37:
