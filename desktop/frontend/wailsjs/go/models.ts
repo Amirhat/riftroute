@@ -1463,6 +1463,8 @@ export namespace domain {
 	    managed_rule_count: number;
 	    auto_apply: boolean;
 	    kill_switch: boolean;
+	    kill_switch_mode?: string;
+	    kill_switch_blocking?: boolean;
 	    kill_switch_notice?: string;
 	    preferences: Preferences;
 	    update?: UpdateStatus;
@@ -1490,6 +1492,8 @@ export namespace domain {
 	        this.managed_rule_count = source["managed_rule_count"];
 	        this.auto_apply = source["auto_apply"];
 	        this.kill_switch = source["kill_switch"];
+	        this.kill_switch_mode = source["kill_switch_mode"];
+	        this.kill_switch_blocking = source["kill_switch_blocking"];
 	        this.kill_switch_notice = source["kill_switch_notice"];
 	        this.preferences = this.convertValues(source["preferences"], Preferences);
 	        this.update = this.convertValues(source["update"], UpdateStatus);

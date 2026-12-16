@@ -433,7 +433,7 @@ riftroute doctor                 # diagnostics battery (exit 6 on failure)
 riftroute watch                  # live TUI
 riftroute profile <enable|disable> <name> [--apply]
 riftroute apply [file] [--dry-run] [--yes]
-riftroute killswitch <on|off|status>
+riftroute killswitch <on|off|status> [--mode always|on-drop]
 riftroute tunnel <add|edit|up|down|list|log|rm>   # OpenVPN, WireGuard or IKEv2 beside your main VPN
 riftroute list <list|refresh>
 riftroute snapshot ...           # inspect saved snapshots
@@ -634,10 +634,12 @@ resolver's DNS lookups — and forwarded traffic (VMs, Internet Sharing) are not
 blocked; captive-portal login pages are unreachable until it's turned off; and
 some VPN apps send their own connection from your user account (Windscribe in
 WireGuard mode does — seen on a real Mac), which the kill switch would cut. It
-never does: it watches its own counters, and if it blocks anything while a tunnel
-is up (apps route through the tunnel, so that's the VPN's own traffic) it refuses
-to turn on, or turns itself off, and says why — use that VPN app's own kill switch
-instead; PPPoE/mobile uplinks named
+never does: if it keeps blocking traffic the VPN carries while the VPN is up and
+the VPN goes silent (traffic going in, nothing coming back), that's the VPN's own
+connection being cut, and it switches to "block when the VPN drops" (below) and
+says why, until you next turn it on, pick a mode, or the service restarts.
+Blocked packets alone never count (an app bound to Wi-Fi, IPv6 the VPN doesn't
+carry: those are leaks stopped); PPPoE/mobile uplinks named
 `ppp*` are treated as tunnels and not guarded; and turning it on reloads
 `/etc/pf.conf` when the loaded ruleset lacks its hook, which drops rules other
 tools inserted at runtime (some VPN clients' own kill switches may need toggling
@@ -645,6 +647,28 @@ again). Your choice is saved: it's
 restored after a restart or reboot and keeps holding while the service is
 stopped. On macOS it's a pf anchor hooked into `/etc/pf.conf` (removed again when
 turned off); Panic and `daemon uninstall` remove it.
+
+**Mode: block when the VPN drops** (`--mode on-drop`, or Settings). For a VPN
+whose own connection runs as your user, with that VPN's firewall off (a VPN
+firewall such as Windscribe's blocks your exclude profiles and tunnels): nothing
+is blocked while the VPN works. RiftRoute watches it, and blocks with the same
+rule as above the moment the VPN's catch-all route disappears (read from the
+kernel's routing socket, so there's no polling gap) or its traffic stalls (data
+going in, nothing coming back for 20 s), then lifts the block once it's back.
+Trade-offs: it watches only while the RiftRoute service runs; while it blocks, a
+VPN app running as your user reconnects only on standard VPN ports, so one that
+must reach its own servers or API on other ports first may need the kill switch
+turned off to reconnect (VPNs running as administrator, such as macOS IKEv2,
+aren't affected); it judges the VPN by its IPv4 catch-all, so it doesn't stop
+IPv6 or apps going around a VPN that is up; and a VPN that routes through its
+own routing table (Linux wg-quick, a Tailscale exit node), or that doesn't take
+all traffic (WireGuard with split AllowedIPs such as "exclude private IPs"), has
+no main-table catch-all, so it always reads as down and this mode blocks all the
+time — use "always" there. For a VPN whose own connection runs as your user,
+pick a standard VPN port in its app (UDP 1194 or 51820), so it can reconnect
+while this mode blocks. A stall block that
+catches the VPN's own reconnection is lifted (the VPN's routes are still in
+place, so apps can't leak); a real drop's block never is.
 
 ## Contributing
 

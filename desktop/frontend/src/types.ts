@@ -122,9 +122,14 @@ export interface State {
   managed_route_count: number
   managed_rule_count: number
   auto_apply: boolean
+  // On: always mode, its rules are in force; on_drop mode, it's watching the VPN.
   kill_switch: boolean
-  // Why the daemon turned the kill switch off by itself (it was cutting the
-  // VPN's own connection); cleared by the next explicit on/off.
+  // Absent from daemons that predate modes (they only block always).
+  kill_switch_mode?: KillSwitchMode
+  // Its rules are in force right now.
+  kill_switch_blocking?: boolean
+  // Why the daemon changed the kill switch by itself (always mode was
+  // cutting the VPN's own connection); cleared by the next explicit choice.
   kill_switch_notice?: string
   // Absent from daemons that predate update/telemetry preferences.
   preferences?: Preferences
@@ -147,6 +152,7 @@ export interface BugReport {
 }
 
 export type UpdateMode = 'auto' | 'notify' | 'off'
+export type KillSwitchMode = 'always' | 'on_drop'
 export type TelemetryLevel = 'full' | 'basic' | 'off'
 
 // Preferences mirrors internal/domain/prefs.go.

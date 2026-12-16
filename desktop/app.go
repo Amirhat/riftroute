@@ -486,11 +486,12 @@ func (a *App) GetLeaks() ([]domain.Leak, error) {
 	return lk, nil
 }
 
-// SetKillSwitch enables/disables the egress kill switch and returns its state.
-func (a *App) SetKillSwitch(enabled bool) (bool, error) {
+// SetKillSwitch turns the egress kill switch on or off in mode ("always",
+// "on_drop", or "" to keep the current one) and returns whether it's on.
+func (a *App) SetKillSwitch(enabled bool, mode string) (bool, error) {
 	ctx, cancel := a.call()
 	defer cancel()
-	return a.client.SetKillSwitch(ctx, enabled)
+	return a.client.SetKillSwitch(ctx, enabled, domain.KillSwitchMode(mode))
 }
 
 // SetAutoApply toggles reconcile-on-network-change at runtime (persisted).

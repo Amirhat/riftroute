@@ -27,11 +27,13 @@ vi.mock('../lib/api', () => ({
       notice_seen: true,
     }),
     telemetryNoticeSeen: vi.fn().mockResolvedValue(undefined),
+    setKillSwitch: vi.fn().mockResolvedValue(true),
   },
 }))
 vi.mock('../lib/useDaemon', () => ({ useDaemon: () => ({ info: null }) }))
 vi.mock('../components/SplitDNSEditor', () => ({ SplitDNSEditor: () => null }))
 const mockApi = api as unknown as {
+  setKillSwitch: ReturnType<typeof vi.fn>
   setPreferences: ReturnType<typeof vi.fn>
   installUpdate: ReturnType<typeof vi.fn>
   rollbackUpdate: ReturnType<typeof vi.fn>
@@ -124,6 +126,54 @@ describe('Settings — updates & telemetry preferences', () => {
     }
     await renderSettings()
     expect(screen.getByText(/Turned the kill switch off/)).toBeInTheDocument()
+  })
+
+  // The mode is a choice beside the toggle; picking one keeps the toggle's
+  // on/off and changes only when it blocks.
+  it('switches the kill switch to block only when the VPN drops', async () => {
+    current = { ...base, preferences: { updates: 'auto', telemetry: 'full' }, kill_switch: true, kill_switch_mode: 'always' }
+    await renderSettings()
+    const modes = screen.getByRole('radiogroup', { name: 'Kill switch mode' })
+    const onDrop = modes.querySelector('input[value="on_drop"]') as HTMLInputElement
+    expect(modes.querySelector('input[value="always"]')).toBeChecked()
+    fireEvent.click(onDrop)
+    await waitFor(() => expect(mockApi.setKillSwitch).toHaveBeenCalledWith(true, 'on_drop'))
+  })
+
+  it('says whether an on_drop kill switch is watching or blocking', async () => {
+    current = {
+      ...base, preferences: { updates: 'auto', telemetry: 'full' },
+      kill_switch: true, kill_switch_mode: 'on_drop', kill_switch_blocking: false,
+    }
+    const { unmount } = await renderSettings()
+    expect(screen.getByText(/Watching your VPN: nothing is blocked while it works/)).toBeInTheDocument()
+    unmount()
+    current = { ...current, kill_switch_blocking: true }
+    await renderSettings()
+    expect(screen.getByText(/Blocking now: your VPN is down/)).toBeInTheDocument()
+  })
+
+  // Always mode wanted but not in force (boot, or another firewall reloaded
+  // pf): the toggle stays on — the user's choice — and the gap is named. A
+  // mode change from here must keep the kill switch on.
+  it('keeps an always-mode kill switch on while its rules are being put back', async () => {
+    current = {
+      ...base, preferences: { updates: 'auto', telemetry: 'full' },
+      kill_switch: true, kill_switch_mode: 'always', kill_switch_blocking: false,
+    }
+    mockApi.setKillSwitch.mockResolvedValue(undefined)
+    await renderSettings()
+    expect(screen.getByText(/Not blocking right now: RiftRoute is putting its rules back/)).toBeInTheDocument()
+    const modes = screen.getByRole('radiogroup', { name: 'Kill switch mode' })
+    fireEvent.click(modes.querySelector('input[value="on_drop"]') as HTMLInputElement)
+    await waitFor(() => expect(mockApi.setKillSwitch).toHaveBeenCalledWith(true, 'on_drop'))
+  })
+
+  // A daemon from before modes sends no mode: no chooser it can't honor.
+  it('hides the mode chooser for daemons without modes', async () => {
+    current = { ...base, preferences: { updates: 'auto', telemetry: 'full' } }
+    await renderSettings()
+    expect(screen.queryByRole('radiogroup', { name: 'Kill switch mode' })).toBeNull()
   })
 
   // The updater's own status shows, with the right buttons for it.

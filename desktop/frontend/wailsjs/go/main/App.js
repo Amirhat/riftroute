@@ -222,8 +222,8 @@ export function SetAutoApply(arg1) {
   return window['go']['main']['App']['SetAutoApply'](arg1);
 }
 
-export function SetKillSwitch(arg1) {
-  return window['go']['main']['App']['SetKillSwitch'](arg1);
+export function SetKillSwitch(arg1, arg2) {
+  return window['go']['main']['App']['SetKillSwitch'](arg1, arg2);
 }
 
 export function SetPreferences(arg1) {

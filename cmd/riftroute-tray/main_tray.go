@@ -78,7 +78,7 @@ func (t *tray) loop() {
 		case <-t.mKill.ClickedCh:
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			cur := t.mKill.Checked()
-			_, _ = t.cl.SetKillSwitch(ctx, !cur)
+			_, _ = t.cl.SetKillSwitch(ctx, !cur, "")
 			cancel()
 			t.refresh()
 		case <-t.mPanic.ClickedCh:

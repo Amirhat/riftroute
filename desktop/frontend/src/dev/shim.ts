@@ -124,7 +124,8 @@ const App = {
   SetSplitDNS: (r: unknown[]) => req('PUT', '/splitdns', r).then(() => req('GET', '/splitdns')),
   GetSystemUsers: () => req('GET', '/system/users').then((b) => b.users ?? []),
   GetSystemApps: () => req('GET', '/system/apps').then((b) => b.apps ?? []),
-  SetKillSwitch: (e: boolean) => req('POST', '/killswitch', { enabled: e }).then((b) => b.kill_switch),
+  SetKillSwitch: (e: boolean, m: string) =>
+    req('POST', '/killswitch', m ? { enabled: e, mode: m } : { enabled: e }).then((b) => b.kill_switch),
   SetAutoApply: (e: boolean) => req('PUT', '/autoapply', { enabled: e }).then((b) => b.auto_apply),
   PlanPreview: () => req('POST', '/plan', {}).then((b) => b.plan),
   Apply: (yes: boolean, t: number) =>

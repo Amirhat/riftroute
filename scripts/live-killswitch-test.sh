@@ -7,7 +7,11 @@
 #   2. root traffic — where VPN clients' helpers run — still gets out, so a VPN
 #      can always reconnect;
 #   3. your apps get out only through a tunnel (TCP, UDP, and IPv6 if present);
-#   4. turning it off restores pf.conf byte-identical and pf's previous state.
+#   4. turning it off restores pf.conf byte-identical and pf's previous state;
+#   5. "block when the VPN drops" (on_drop) stands by while the VPN works —
+#      hooked, blocking nothing — and, if you run this in a terminal, blocks
+#      your apps within seconds of you disconnecting the VPN and lets them
+#      out again when you reconnect it.
 #
 #   make build && sudo ./bin/riftroute daemon install     (this build, first)
 #   sudo bash scripts/live-killswitch-test.sh
@@ -39,7 +43,10 @@ echo "$VER" | sed 's/^/  /'
 cli=$(echo "$VER" | awk '/^riftroute /{print $3}'); dmn=$(echo "$VER" | awk '/^riftrouted /{print $3}')
 [[ -n "$dmn" && "$cli" == "$dmn" ]] && ! echo "$VER" | grep -q '^!' || { echo "  the installed daemon isn't this build — run: sudo ./bin/riftroute daemon install"; exit 1; }
 [[ "$(rr killswitch status 2>&1)" == *off* ]] || { echo "  turn the kill switch off first (riftroute killswitch off)"; exit 1; }
-trap 'rr killswitch off >/dev/null 2>&1' EXIT
+# While off, the mode shown is the user's own (an automatic fallback ends
+# with any explicit choice, panic or restart): put it back on exit.
+MODE_BEFORE=$(rr --json killswitch status 2>/dev/null | sed -n 's/.*"mode": *"\([a-z_]*\)".*/\1/p')
+trap 'rr killswitch off ${MODE_BEFORE:+--mode $MODE_BEFORE} >/dev/null 2>&1' EXIT
 trap 'echo "  interrupted"; exit 130' INT TERM
 PF_BEFORE=$(shasum -a 256 /etc/pf.conf | cut -d' ' -f1)
 PF_STATE_BEFORE=$(pfctl -si 2>/dev/null | head -1 | grep -o "Enabled\|Disabled" | head -1)
@@ -51,24 +58,28 @@ B_T=$(as_user tcp4); B_U=$(as_user udp4); B_6=$(as_user tcp6); R_T=$(tcp4)
 echo "  baseline — $SUDO_USER: tcp4=$B_T udp4=$B_U tcp6=$B_6 | root: tcp4=$R_T"
 [[ "$B_T" == ok && "$R_T" == ok ]] || echo "  NOTE: no internet at baseline — step 2 can't prove anything"
 
-echo "-- 1. turn it on"
-ON_OUT=$(rr killswitch on 2>&1); ON_RC=$?
+echo "-- 1. turn it on (always)"
+ON_OUT=$(rr killswitch on --mode always 2>&1); ON_RC=$?
 echo "$ON_OUT" | sed 's/^/  > /'
-if [[ $ON_RC -ne 0 && "$ON_OUT" == *"own connection"* ]]; then
+FELL_BACK=
+if [[ $ON_RC -eq 0 && "$ON_OUT" == *"own connection"* ]]; then
   # Safe mode: with a VPN whose own connection runs as your account (e.g.
-  # Windscribe in WireGuard mode), the kill switch refuses rather than cut it.
-  echo "  PASS: refused — it would have cut your VPN's own connection (safe mode)"; PASS=$((PASS+1))
+  # Windscribe in WireGuard mode), it switches to on_drop rather than cut it.
+  # Step 4 is the one for this VPN.
+  FELL_BACK=1
+  echo "  PASS: switched to on-drop — blocking would have cut your VPN's own connection"; PASS=$((PASS+1))
+  ck "still on, watching the VPN" "$ON_OUT" "on-drop, watching"
   ck "nothing left enforced" "[$(pfctl -a riftroute_ks -sr 2>/dev/null)]" "[]"
   [[ "$R_T" == ok ]] && ck "the VPN still works (root)" "$(tcp4)" "ok"
   [[ "$B_T" == ok ]] && ck "the VPN still works (your apps)" "$(as_user tcp4)" "ok"
-  echo; echo "==== $PASS passed, $FAIL failed ===="
-  [[ $FAIL -eq 0 ]]; exit
+else
+  ck "kill switch reports on" "$ON_OUT" "ON"
+  ck "loaded ruleset references the anchor" "$(pfctl -sr 2>/dev/null)" 'anchor "riftroute_ks"'
+  ck "anchor holds the user-scoped block" "$(pfctl -a riftroute_ks -sr 2>/dev/null)" "user 499 >< 65534"
+  ck "pf is running" "$(pfctl -si 2>/dev/null | head -1)" "Enabled"
 fi
-ck "kill switch reports on" "$ON_OUT" "ON"
-ck "loaded ruleset references the anchor" "$(pfctl -sr 2>/dev/null)" 'anchor "riftroute_ks"'
-ck "anchor holds the user-scoped block" "$(pfctl -a riftroute_ks -sr 2>/dev/null)" "user 499 >< 65534"
-ck "pf is running" "$(pfctl -si 2>/dev/null | head -1)" "Enabled"
 
+if [[ -z "$FELL_BACK" ]]; then
 echo "-- 2. who can still get out?"
 O_T=$(as_user tcp4); O_U=$(as_user udp4); O_6=$(as_user tcp6); O_R=$(tcp4)
 echo "  $SUDO_USER: tcp4=$O_T udp4=$O_U tcp6=$O_6 | root: tcp4=$O_R"
@@ -89,6 +100,8 @@ case "$VIA" in
   utun*|ipsec*|ppp*|tun*|wg*) [[ "$R_T" == ok ]] && ck "the VPN still works after 8s" "$(tcp4)" "ok" ;;
 esac
 
+fi
+
 echo "-- 3. turn it off — back exactly as before?"
 ck "kill switch reports off" "$(rr killswitch off 2>&1)" "off"
 ck "anchor emptied" "[$(pfctl -a riftroute_ks -sr 2>/dev/null)]" "[]"
@@ -97,6 +110,36 @@ ck "anchor reference gone from the loaded ruleset" "$r" "gone"
 ck "pf.conf byte-identical" "$(shasum -a 256 /etc/pf.conf | cut -d' ' -f1)" "$PF_BEFORE"
 ck "pf back to its previous state" "$(pfctl -si 2>/dev/null | head -1)" "$PF_STATE_BEFORE"
 [[ "$B_T" == ok ]] && ck "your apps' connectivity restored" "$(as_user tcp4)" "ok"
+
+echo "-- 4. block when the VPN drops (on_drop)"
+case "$VIA" in
+  utun*|ipsec*|ppp*|tun*|wg*) ;;
+  *) echo "  skipped: connect your VPN first (1.1.1.1 routes via ${VIA:-none})"; echo; echo "==== $PASS passed, $FAIL failed ===="; [[ $FAIL -eq 0 ]]; exit ;;
+esac
+OD_OUT=$(rr killswitch on --mode on-drop 2>&1); echo "$OD_OUT" | sed 's/^/  > /'
+ck "on, watching the VPN" "$OD_OUT" "on-drop, watching"
+ck "hooked into the loaded ruleset (ready to block)" "$(pfctl -sr 2>/dev/null)" 'anchor "riftroute_ks"'
+ck "blocking nothing while the VPN works" "[$(pfctl -a riftroute_ks -sr 2>/dev/null)]" "[]"
+[[ "$B_T" == ok ]] && ck "your apps reach the internet through the VPN" "$(as_user tcp4)" "ok"
+if [[ -t 0 ]]; then
+  read -r -p "  Disconnect your VPN now (leave its firewall off), then press Enter… " _
+  sleep 2
+  ck "blocking within seconds of the drop" "$(rr killswitch status 2>&1)" "blocking"
+  ck "anchor holds the user-scoped block" "$(pfctl -a riftroute_ks -sr 2>/dev/null)" "user 499 >< 65534"
+  [[ "$B_T" == ok ]] && ck "your apps refused outside the tunnel" "$(as_user tcp4)" "blocked"
+  [[ "$R_T" == ok ]] && ck "root (VPN helpers) still gets out to reconnect" "$(tcp4)" "ok"
+  read -r -p "  Reconnect your VPN, wait until it says connected, then press Enter… " _
+  sleep 4
+  LIFT=$(pfctl -a riftroute_ks -sr 2>/dev/null)
+  ck "block lifted once the VPN is back" "[$LIFT]" "[]"
+  [[ -n "$LIFT" ]] && echo "  hint: a VPN whose own connection runs as your account reconnects through the block only on a" \
+    "standard VPN port (UDP 500/4500/51820/1194, TCP 1194): pick one in its app (see README)"
+  [[ "$B_T" == ok ]] && ck "your apps reach the internet again" "$(as_user tcp4)" "ok"
+else
+  echo "  (not a terminal: skipping the disconnect/reconnect check)"
+fi
+ck "kill switch reports off" "$(rr killswitch off 2>&1)" "off"
+ck "pf.conf byte-identical after on_drop" "$(shasum -a 256 /etc/pf.conf | cut -d' ' -f1)" "$PF_BEFORE"
 
 echo
 echo "==== $PASS passed, $FAIL failed ===="

@@ -217,14 +217,14 @@ func TestE2E_KillSwitch(t *testing.T) {
 	c, cancel := ctx(t)
 	defer cancel()
 
-	on, err := d.cl.SetKillSwitch(c, true)
+	on, err := d.cl.SetKillSwitch(c, true, "")
 	if err != nil || !on {
 		t.Fatalf("enable kill switch: on=%v err=%v", on, err)
 	}
 	if st, _ := d.cl.State(c); !st.KillSwitch {
 		t.Fatal("state should report kill switch armed")
 	}
-	off, err := d.cl.SetKillSwitch(c, false)
+	off, err := d.cl.SetKillSwitch(c, false, "")
 	if err != nil || off {
 		t.Fatalf("disable kill switch: off=%v err=%v", off, err)
 	}

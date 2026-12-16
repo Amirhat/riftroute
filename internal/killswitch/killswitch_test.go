@@ -39,8 +39,10 @@ func TestPfRulesetIsBlockOnly(t *testing.T) {
 	s := PfRuleset(sample)
 	mustContain(t, s,
 		"table <rr_ks_allow> persist { 192.168.50.254 192.168.50.0/24 2a01:4f8:1:2::/64 185.10.75.0/24 2a02:ec0::/32 169.254.0.0/16 224.0.0.0/4 255.255.255.255 fe80::/10 ff00::/8 }",
-		"block return out on { en0 en4 } proto udp to ! <rr_ks_allow> port { 0:499 501:1193 1195:4499 4501:51819 51821:65535 } user { 499 >< 65534 65534 >< 2147483646 }",
-		"block return out on { en0 en4 } proto tcp to ! <rr_ks_allow> port { 0:1193 1195:65535 } user { 499 >< 65534 65534 >< 2147483646 }",
+		"block return out on { en0 en4 } inet proto udp to ! <rr_ks_allow> port { 0:499 501:1193 1195:4499 4501:51819 51821:65535 } user { 499 >< 65534 65534 >< 2147483646 }",
+		"block return out on { en0 en4 } inet proto tcp to ! <rr_ks_allow> port { 0:1193 1195:65535 } user { 499 >< 65534 65534 >< 2147483646 }",
+		"block return out on { en0 en4 } inet6 proto udp to ! <rr_ks_allow> port { 0:499 501:1193 1195:4499 4501:51819 51821:65535 } user { 499 >< 65534 65534 >< 2147483646 }",
+		"block return out on { en0 en4 } inet6 proto tcp to ! <rr_ks_allow> port { 0:1193 1195:65535 } user { 499 >< 65534 65534 >< 2147483646 }",
 	)
 	for _, line := range strings.Split(s, "\n") {
 		if strings.HasPrefix(line, "pass") {
@@ -96,7 +98,8 @@ func TestNftRulesetGuardsOnlyPhysicalUserTraffic(t *testing.T) {
 		"ip daddr @allow4 accept", "ip6 daddr @allow6 accept",
 		"udp dport { 500, 4500, 51820, 1194 } accept",
 		"rt ipsec exists accept", // policy-based IPsec (strongSwan/libreswan) has no tunnel interface
-		"meta skuid { 1000-61183, 65520-65533, 65535-4294967294 } meta l4proto { tcp, udp } counter reject",
+		"meta nfproto ipv4 meta skuid { 1000-61183, 65520-65533, 65535-4294967294 } meta l4proto { tcp, udp } counter reject",
+		"meta nfproto ipv6 meta skuid { 1000-61183, 65520-65533, 65535-4294967294 } meta l4proto { tcp, udp } counter reject",
 	)
 	for _, bad := range []string{"policy drop", "ct state established", "oifname \"wg*\""} {
 		if strings.Contains(s, bad) {
@@ -234,22 +237,30 @@ func TestDeriveGuardsModems(t *testing.T) {
 	}
 }
 
+// Blocked counts per family: IPv6 apps refused while the VPN carries only
+// IPv4 are leaks stopped, never the VPN's own connection.
 func TestBlockedCounterParsers(t *testing.T) {
-	pf := `block return out on en0 proto udp from any to ! <rr_ks_allow> port 0:499 user 499 >< 65534
+	pf := `block return out on en0 inet proto udp from any to ! <rr_ks_allow> port 0:499 user 499 >< 65534
   [ Evaluations: 12553     Packets: 979       Bytes: 810676      States: 0     ]
   [ Inserted: uid 0 pid 89714 State Creations: 0     ]
+block return out on en0 inet proto tcp from any to ! <rr_ks_allow> port 0:1193 user 499 >< 65534
+  [ Evaluations: 100       Packets: 21        Bytes: 1200        States: 0     ]
+block return out on en0 inet6 proto tcp from any to ! <rr_ks_allow> port 0:1193 user 499 >< 65534
+  [ Evaluations: 100       Packets: 300       Bytes: 1200        States: 0     ]
 block return out on en0 proto tcp from any to ! <rr_ks_allow> port 0:1193 user 499 >< 65534
-  [ Evaluations: 100       Packets: 21        Bytes: 1200        States: 0     ]`
-	if got := ParsePfBlocked(pf); got != 1000 {
-		t.Fatalf("pf blocked = %d, want 1000", got)
+  [ Evaluations: 100       Packets: 4         Bytes: 1200        States: 0     ]`
+	if v4, v6 := ParsePfBlocked(pf); v4 != 1004 || v6 != 300 {
+		t.Fatalf("pf blocked = %d/%d, want 1004/300 (a rule naming no family counts as IPv4)", v4, v6)
 	}
 	nft := `table inet riftroute_ks {
 	chain output {
-		meta skuid { 1000-61183 } meta l4proto { tcp, udp } counter packets 37 bytes 2960 reject
+		meta nfproto ipv4 meta skuid { 1000-61183 } meta l4proto { tcp, udp } counter packets 37 bytes 2960 reject
+		meta nfproto ipv6 meta skuid { 1000-61183 } meta l4proto { tcp, udp } counter packets 8 bytes 640 reject
+		meta skuid { 1000-61183 } meta l4proto { tcp, udp } counter packets 2 bytes 2960 reject
 	}
 }`
-	if got := ParseNftBlocked(nft); got != 37 {
-		t.Fatalf("nft blocked = %d, want 37", got)
+	if v4, v6 := ParseNftBlocked(nft); v4 != 39 || v6 != 8 {
+		t.Fatalf("nft blocked = %d/%d, want 39/8", v4, v6)
 	}
 	if !strings.Contains(NftRuleset(sample), "counter reject") {
 		t.Fatal("the nft reject rule must carry a counter")

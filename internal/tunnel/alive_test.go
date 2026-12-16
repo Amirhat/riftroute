@@ -21,6 +21,14 @@ func fastAlive(t *testing.T, h *harness, alive, outside *atomic.Bool) *atomic.In
 	t.Helper()
 	// Its manager's own, set before its watcher starts (New's ticks hourly).
 	h.m.at.every, h.m.at.first = 20*time.Millisecond, 50*time.Millisecond
+	asked := aliveHooks(h, alive, outside)
+	go h.m.watchAlive(h.m.at.every)
+	return asked
+}
+
+// aliveHooks makes the prober and this machine's path out the test's,
+// counting what's asked; nothing looks until the test does.
+func aliveHooks(h *harness, alive, outside *atomic.Bool) *atomic.Int32 {
 	var asked atomic.Int32
 	h.m.o.Probe = func(context.Context, []netip.Addr) bool {
 		asked.Add(1)
@@ -32,7 +40,6 @@ func fastAlive(t *testing.T, h *harness, alive, outside *atomic.Bool) *atomic.In
 		}
 		return []domain.Route{{DstCIDR: "0.0.0.0/0", Gateway: "192.168.1.1", Iface: "en0"}}, nil
 	}
-	go h.m.watchAlive(h.m.at.every)
 	return &asked
 }
 
@@ -89,41 +96,47 @@ func TestFullTunnelThatPassesNothingIsReconnected(t *testing.T) {
 // While this machine's own way out is down (asleep, rejoining Wi-Fi),
 // nothing it asks gets through anything: no miss counts, and the tunnel
 // stays. Traffic coming back through it is proof of life without asking.
+// The test looks itself, so a busy machine can't put a look before the
+// traffic it should see.
 func TestFullTunnelLivenessJudgesOnlyWhatItCan(t *testing.T) {
 	var alive, outside atomic.Bool
 	h := newHarness(t)
-	asked := fastAlive(t, h, &alive, &outside)
+	asked := aliveHooks(h, &alive, &outside)
 	if _, err := h.m.Save(context.Background(), fullSpec()); err != nil {
 		t.Fatal(err)
 	}
 	_ = h.m.Connect("infra")
 	waitState(t, h.m, "infra", domain.TunnelConnected)
 	starts := h.fl.Starts()
-	waitFor(t, "probes", func() bool { return asked.Load() >= int32(3*h.m.at.misses) })
-	if h.fl.Starts() != starts {
+	// A miss counted, or a reconnect decided: seen at once (one starts later).
+	missed := func() bool {
+		h.m.mu.Lock()
+		defer h.m.mu.Unlock()
+		a := h.m.rt["infra"].alive
+		return a.misses != 0 || a.revive
+	}
+	h.m.lookAlive(time.Now()) // a new session: starts from its counters
+	for range 3 * h.m.at.misses {
+		h.m.lookAlive(time.Now())
+	}
+	if got, want := asked.Load(), int32(3*h.m.at.misses); got != want {
+		t.Fatalf("asked %d times in %d looks", got, want)
+	}
+	if missed() || h.fl.Starts() != starts {
 		t.Fatal("reconnected while this machine's way out was down")
 	}
 
 	outside.Store(true)
-	stop := make(chan struct{})
-	defer close(stop)
-	go func() { // traffic comes back through it
-		for {
-			select {
-			case <-stop:
-				return
-			case <-time.After(h.m.at.every / 2):
-				h.m.update("infra", func(r *live) { r.in += 4096 })
-			}
-		}
-	}()
 	n := asked.Load()
-	time.Sleep(10 * h.m.at.every)
-	if h.fl.Starts() != starts {
+	for range 10 {
+		h.m.update("infra", func(r *live) { r.in += 4096 }) // traffic comes back through it
+		h.m.lookAlive(time.Now())
+	}
+	if missed() || h.fl.Starts() != starts {
 		t.Fatal("reconnected though traffic comes back through it")
 	}
-	if asked.Load() > n+2 {
-		t.Errorf("asked %d times though traffic comes back", asked.Load()-n)
+	if d := asked.Load() - n; d != 0 {
+		t.Errorf("asked %d times though traffic comes back", d)
 	}
 }
 

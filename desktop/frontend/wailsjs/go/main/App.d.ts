@@ -118,7 +118,7 @@ export function SaveTunnel(arg1:domain.TunnelSpec):Promise<apiclient.TunnelResul
 
 export function SetAutoApply(arg1:boolean):Promise<boolean>;
 
-export function SetKillSwitch(arg1:boolean):Promise<boolean>;
+export function SetKillSwitch(arg1:boolean,arg2:string):Promise<boolean>;
 
 export function SetPreferences(arg1:domain.PreferencesPatch):Promise<domain.Preferences>;
 

@@ -393,6 +393,14 @@ func (p *Provider) SetPhysGateway(fam domain.Family, gw netip.Addr, iface string
 	p.physGW[fam], p.physIface = gw, iface
 }
 
+// ClearPhysGateway removes the physical gateway of a family — e.g. an
+// IPv6-only network (tests).
+func (p *Provider) ClearPhysGateway(fam domain.Family) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.physGW, fam)
+}
+
 // SetDNS replaces the resolvers DNSConfig reports (tests).
 func (p *Provider) SetDNS(servers ...string) {
 	p.mu.Lock()
@@ -413,6 +421,23 @@ func (p *Provider) SetTunnelIface(name, addr string, up bool) {
 	}
 	if up {
 		p.ifaces = append(p.ifaces, domain.Iface{Name: name, Up: true, Kind: domain.IfaceKindUtun, Addrs: []string{addr + "/24"}, IsVPN: true})
+	}
+}
+
+// AddSystemRoute installs a route someone else owns — a VPN client, the OS
+// (tests).
+func (p *Provider) AddSystemRoute(rt domain.Route) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.appendRoute(rt)
+}
+
+// RemoveSystemRoute drops the first route for cidr, whoever owns it (tests).
+func (p *Provider) RemoveSystemRoute(fam domain.Family, cidr string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if idx := p.indexOfCIDR(fam, cidr); idx >= 0 {
+		p.removeRoute(fam, idx)
 	}
 }
 
