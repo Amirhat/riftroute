@@ -119,6 +119,9 @@ func (d telemetryDeps) gather(ctx context.Context, level domain.TelemetryLevel, 
 	}
 	if d.ks != nil {
 		in.KillSwitch, _ = d.ks.Enabled(ctx)
+		if v, _, _ := d.st.GetSetting(domain.SettingKillSwitch); v == "true" {
+			in.KillSwitch = true // on_drop mode: on while not blocking
+		}
 	}
 	in.AutoApply = d.autoApply()
 	audit, last, err := d.st.AuditAfter(auditAfter, 0)

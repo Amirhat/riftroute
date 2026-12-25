@@ -6,6 +6,37 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- **The kill switch turned itself off when the VPN dropped.** On macOS it
+  counted any interface named `utun` as "a VPN is up", and macOS always has
+  system utuns up. So when your VPN dropped, the apps it then blocked looked
+  like the VPN's own connection being cut, and within seconds it switched
+  itself off ("your VPN's own connection runs as your user account"), which
+  is exactly when it was needed. It now goes by the main VPN's catch-all
+  route: blocked traffic while that's gone is leaks stopped, never a reason to
+  let go. Blocked IPv6 the VPN doesn't carry (a dual-stack network, a VPN
+  routing only IPv4) no longer counts as the VPN's own connection either.
+- **Picking a kill switch mode could turn it off** while its rules were being
+  put back (at boot, or after another firewall reloaded pf). "On" is now your
+  choice; Settings and `killswitch status` say when it isn't in force yet.
+
+### Added
+- **Kill switch mode: block when the VPN drops** (Settings, or
+  `riftroute killswitch on --mode on-drop`). Nothing is blocked while your VPN
+  works, so a VPN whose own connection runs as your user account (Windscribe
+  in WireGuard mode) is never cut, and you can turn that VPN's own firewall
+  off, which otherwise breaks your profiles and tunnels. RiftRoute watches the
+  VPN instead: the moment its routes vanish (seen on the kernel's routing
+  socket, not at the next poll) or its traffic stalls (sending with nothing
+  coming back for 20 seconds), your apps are cut off until it's back, while
+  your profiles' destinations, your tunnels and the LAN keep working. It
+  watches while the RiftRoute service runs. A stall block that catches the
+  VPN's own reconnection lets it through rather than lock it out; a real drop
+  never does. Blocking all the time ("always") stays the default; when it
+  sees itself cutting your VPN (blocking what the VPN carries while the VPN
+  goes silent) it now switches to this mode until you next turn it on, pick a
+  mode, or the service restarts, instead of turning off.
+
 ## [0.10.1] — 2026-12-12
 
 ### Added

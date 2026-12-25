@@ -99,8 +99,13 @@ type State struct {
 	// AutoApply reports whether the daemon reconciles automatically on network
 	// changes (spec §6 v1 / §10 settings.auto_apply_on_change).
 	AutoApply bool `json:"auto_apply"`
-	// KillSwitch reports whether egress is currently fenced to the tunnel.
+	// KillSwitch reports whether the kill switch is on: in always mode, its
+	// rules are in force; in on_drop mode, it's watching the VPN.
 	KillSwitch bool `json:"kill_switch"`
+	// KillSwitchMode is when it blocks (empty from daemons before modes).
+	KillSwitchMode KillSwitchMode `json:"kill_switch_mode,omitempty"`
+	// KillSwitchBlocking: its rules are in force right now.
+	KillSwitchBlocking bool `json:"kill_switch_blocking,omitempty"`
 	// KillSwitchNotice explains why the daemon turned the kill switch off by
 	// itself (it was cutting the VPN's own connection). Cleared on the next
 	// explicit on/off.

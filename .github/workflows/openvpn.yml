@@ -56,7 +56,9 @@ jobs:
             codesign --verify --strict "$f"
             ls "build/openvpn/$a/licenses"
           done
-          lipo build/openvpn/universal/openvpn -verify_arch arm64 x86_64
+          # Xcode 27's lipo checks one arch per -verify_arch call.
+          lipo build/openvpn/universal/openvpn -verify_arch arm64
+          lipo build/openvpn/universal/openvpn -verify_arch x86_64
           # openvpn 2.6 exits 1 after printing its version: check the text.
           out=$(env -i PATH=/usr/bin:/bin OPENSSL_CONF=/dev/null build/openvpn/arm64/openvpn --version 2>&1 || true)
           echo "$out"
